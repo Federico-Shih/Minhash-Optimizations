@@ -1,6 +1,6 @@
-#!/bin/zsh
+#!/usr/bin/env bash
 # One quota day of live runs (assignment2.nightly), then commit the raw results.
-# Meant for launchd at 02:10 local time, just after the Gemini free-tier reset (00:00 PT).
+# Runs locally (launchd) or in a cloud routine, at 02:10 US Central, just after the Gemini free-tier reset (00:00 PT).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p runs
@@ -15,7 +15,9 @@ if [[ -e runs/nightly.done ]]; then
   exit 0
 fi
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin"
-caffeinate -i uv run python -u -m assignment2.nightly --max-requests 450 --request-interval 7 \
+keep_awake=()
+command -v caffeinate >/dev/null && keep_awake=(caffeinate -i)  # macOS only
+"${keep_awake[@]}" uv run python -u -m assignment2.nightly --max-requests 450 --request-interval 7 \
   >> runs/nightly.log 2>&1
 code=$?
 echo "$(date '+%F %T') exit $code" >> runs/nightly.log
