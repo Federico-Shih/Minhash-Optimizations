@@ -1,0 +1,8 @@
+# Offline content simulation, no model: each scenario's files read once in sorted order with read_file; saving counts characters per output, not cumulative context.
+dataset,files,folded,exact_repeats,chars_in,chars_out,saving_pct,mean_ms
+hosts,175,151,0,439877,193285,56.1,6.119
+configs,212,164,0,459692,191536,58.3,6.238
+code,283,139,0,759713,257388,66.1,5.548
+threads,710,0,0,681171,681171,0.0,2.525
+revisions,198,171,0,434247,217372,49.9,6.322
+logs,181,0,0,1375218,1375218,0.0,3.660

@@ -10,7 +10,13 @@ The sweep compares three variants over thresholds 0.05..1.00, to show why the va
 needed: `similarity-only` (raw task text, no key check), `validator+similarity` (raw text
 plus the key check) and `final` (the shipped rules, threshold overridden).
 
+`content`: for every scenario of every corpus dataset, simulate an agent that reads each file
+once, in sorted order, with the harness's own `read_file`, through a fresh `ContentReuser`
+per scenario (one trajectory). Every fold is checked to reconstruct its original exactly.
+Measures characters shown to the model per output, not cumulative context.
+
     python -m assignment2.eval_offline policy [--datasets tickets bugs ...]
+    python -m assignment2.eval_offline content [--datasets hosts logs ...]
 """
 
 import argparse
@@ -18,6 +24,7 @@ import copy
 import csv
 import importlib.util
 import json
+import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -26,7 +33,10 @@ from functools import partial
 from pathlib import Path
 from types import ModuleType
 
+from spartacus.tools import core_tools
+
 from assignment2 import policy
+from assignment2.content import ContentReuser, reconstruct
 from assignment2.policy import ReusePolicy, Rule
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,6 +60,15 @@ RAW_FIELDS = {
     "citations": ("raw",),
 }
 CORPUS_RAW_FIELDS = ("subject", "body")
+CORPUS_DATASETS = ("hosts", "configs", "code", "threads", "revisions", "logs")
+SIM_THRESHOLDS = (0.3, 0.5, 0.7, 0.9)
+MAX_RATIOS = (0.5, 0.7, 0.9)
+CONTENT_NOTE = (
+    "# Offline content simulation, no model: each scenario's files read once in sorted order "
+    "with read_file; saving counts characters per output, not cumulative context."
+)
+_FOLD_REF = re.compile(r"\[reuse\] .* is (read_file .*) \(shown in full earlier\) with exactly")
+_REPEAT_REF = re.compile(r"\[reuse\] .*: identical to (read_file .*), shown in full earlier\.$")
 
 
 def _jsonl(path: Path) -> list[dict]:
@@ -192,10 +211,10 @@ def summary(dataset: str, grade: Callable[[str, str, dict], bool]) -> dict:
     }  # fmt: skip
 
 
-def write_csv(path: Path, rows: list[dict]) -> None:
+def write_csv(path: Path, rows: list[dict], note: str = LOWER_BOUND_NOTE) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as handle:
-        handle.write(LOWER_BOUND_NOTE + "\n")
+        handle.write(note + "\n")
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
@@ -211,16 +230,82 @@ def run_policy(datasets: list[str], out_dir: Path = OUT_DIR) -> list[dict]:
     return summaries
 
 
+def read_scenario(scenario: Path, reuser: ContentReuser) -> None:
+    """One simulated trajectory: `read_file` every file once, in sorted order, through
+    `reuser`. Asserts that every fold reconstructs its original and every repeat note
+    names an earlier output with the same content."""
+    read_file = next(t for t in core_tools(str(scenario)) if t.name == "read_file")
+    shown: dict[str, str] = {}  # label -> original output
+    for path in sorted(p for p in scenario.rglob("*") if p.is_file()):
+        label = f"read_file {path.relative_to(scenario).as_posix()}"
+        output = read_file.run(path=label.removeprefix("read_file "))
+        seen = reuser.process(label, output)
+        if (m := _REPEAT_REF.match(seen)) is not None:
+            assert shown[m.group(1)].split("\n") == output.split("\n"), label
+        elif (m := _FOLD_REF.match(seen)) is not None:
+            assert reconstruct(shown[m.group(1)], seen) == output, f"fold not lossless: {label}"
+        else:
+            assert seen == output, label
+        shown[label] = output
+
+
+def _scenarios(dataset: str) -> list[Path]:
+    return sorted(p for p in (DATASETS_DIR / dataset / "env" / "scenarios").iterdir() if p.is_dir())
+
+
+def content_stats(dataset: str, **params: float) -> dict:
+    """Totals over all scenarios of `dataset`, a fresh reuser per scenario."""
+    total = dict.fromkeys(("files", "folded", "exact_repeats", "chars_in", "chars_out"), 0)
+    seconds = 0.0
+    for scenario in _scenarios(dataset):
+        reuser = ContentReuser(**params)  # type: ignore[arg-type]
+        read_scenario(scenario, reuser)
+        total["files"] += reuser.stats["outputs_seen"]
+        for name in ("folded", "exact_repeats", "chars_in", "chars_out"):
+            total[name] += reuser.stats[name]
+        seconds += reuser.stats["seconds"]
+    saving = 1 - total["chars_out"] / total["chars_in"] if total["chars_in"] else 0.0
+    mean_ms = 1000 * seconds / total["files"] if total["files"] else 0.0
+    return {"dataset": dataset, **total, "saving_pct": f"{100 * saving:.1f}",
+            "mean_ms": f"{mean_ms:.3f}"}  # fmt: skip
+
+
+def content_sweep(dataset: str) -> list[dict]:
+    rows = []
+    for sim in SIM_THRESHOLDS:
+        for ratio in MAX_RATIOS:
+            r = content_stats(dataset, sim_threshold=sim, max_ratio=ratio)
+            rows.append(
+                {"dataset": dataset, "sim_threshold": sim, "max_ratio": ratio, "files": r["files"],
+                 "folded": r["folded"], "exact_repeats": r["exact_repeats"],
+                 "saving_pct": r["saving_pct"]}
+            )  # fmt: skip
+    return rows
+
+
+def run_content(datasets: list[str], out_dir: Path = OUT_DIR) -> list[dict]:
+    summaries = [content_stats(d) for d in datasets]
+    sweep_rows = [row for d in datasets for row in content_sweep(d)]
+    write_csv(out_dir / "content_summary.csv", summaries, CONTENT_NOTE)
+    write_csv(out_dir / "content_sweep.csv", sweep_rows, CONTENT_NOTE)
+    return summaries
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m assignment2.eval_offline")
     sub = parser.add_subparsers(dest="command", required=True)
     pol = sub.add_parser("policy", help="replay incoming tasks through ReusePolicy")
     pol.add_argument("--datasets", nargs="+", choices=DATASETS, default=list(DATASETS))
     pol.add_argument("--out", type=Path, default=OUT_DIR)
+    con = sub.add_parser("content", help="simulate reading corpus scenarios through ContentReuser")
+    con.add_argument(
+        "--datasets", nargs="+", choices=CORPUS_DATASETS, default=list(CORPUS_DATASETS)
+    )
+    con.add_argument("--out", type=Path, default=OUT_DIR)
     args = parser.parse_args(argv)
-    if args.command == "policy":
-        for row in run_policy(args.datasets, args.out):
-            print(", ".join(f"{k}={v}" for k, v in row.items()))
+    run = run_policy if args.command == "policy" else run_content
+    for row in run(args.datasets, args.out):
+        print(", ".join(f"{k}={v}" for k, v in row.items()))
     return 0
 
 
