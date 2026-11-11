@@ -217,3 +217,35 @@ def test_gate_pause_and_interval(sleeps: list[float]) -> None:
 def test_secrets_are_redacted() -> None:
     text = rx._redact("bad url ?key=abc123&x=1 and AIza" + "x" * 30)
     assert "abc123" not in text and "AIza" not in text
+
+
+def test_pacer_spaces_requests_and_excludes_wait_from_wall(
+    tmp_path: Path, fake: FakeModel, sleeps: list[float]
+) -> None:
+    argv = ["--config", "baseline", "--datasets", "tickets", "--limit", "1", "--workers", "1"]
+    argv += ["--out", str(tmp_path / "out"), "--runs", str(tmp_path / "runs")]
+    assert rx.main([*argv, "--request-interval", "7"]) == 0
+    # 3 requests, 2 gaps; the faked sleep leaves the clock still, so the 2nd wait is 2 slots
+    assert sleeps == [pytest.approx(7, abs=0.1), pytest.approx(14, abs=0.1)]
+    [line] = _lines(tmp_path, "baseline", "tickets")
+    assert line["throttle_s"] == pytest.approx(sum(sleeps), abs=0.01)
+    assert line["wall_s"] < 1.0  # the fake sleeps cost nothing; pacing is not task time
+
+
+def test_budget_stops_before_next_task_then_resumes(tmp_path: Path, fake: FakeModel) -> None:
+    budget = rx.BUDGET_RESERVE + 4  # room for one 3-request task, not two
+    argv = ["--config", "baseline", "--datasets", "tickets", "--limit", "3", "--workers", "1"]
+    argv += ["--out", str(tmp_path / "out"), "--runs", str(tmp_path / "runs")]
+    assert rx.main([*argv, "--max-requests", str(budget)]) == rx.EXIT_BUDGET
+    assert len(_lines(tmp_path, "baseline", "tickets")) == 2  # 0 then 3 requests used
+    assert rx.main(argv) == 0
+    assert len(_lines(tmp_path, "baseline", "tickets")) == 3
+
+
+def test_nightly_stages_keep_configs_on_the_same_tasks() -> None:
+    from assignment2 import nightly
+
+    plan = nightly.stages((15, 30))
+    assert [c for c, _, _ in plan[:4]] == ["baseline", "task", "content", "both"]
+    assert {limit for _, limit, _ in plan[:4]} == {15} and plan[-1][1] == 30
+    assert plan[2][2] == plan[3][2] == nightly.FILE_DATASETS

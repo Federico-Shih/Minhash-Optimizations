@@ -175,6 +175,16 @@ All commands run from the repository root. The report is `report/REPORT.pdf` (so
    uv run python -u -m assignment2.run_experiments --config both     --workers 2 --min-interval 4
    ```
    Results go to `results/raw/<config>/<dataset>.jsonl`. Workdirs and transcripts go to `runs/`.
+
+   **What we actually ran (Gemini free tier, ~10 requests/min and ~500/day):** the staged plan in
+   `assignment2/nightly.py`: the first 15, then the first 30 tasks per dataset; baseline and task on
+   all eight datasets, content and both on hosts, configs, revisions and logs. Requests are spaced
+   7 s apart and each quota day stops before 450 requests (exit 76), then resumes the next day:
+   ```bash
+   uv run python -u -m assignment2.nightly --max-requests 450 --request-interval 7
+   ```
+   `scripts/nightly.sh` wraps this for launchd (`scripts/local.minhash-nightly.plist`, daily at 02:10
+   local time, after the 00:00 Pacific reset). With a paid key, run the four commands above instead.
 6. **Resume:** re-run the same command. Finished tasks are skipped, and error or truncated lines are rerun. Exit code 75 means the API quota is exhausted; wait, then re-run. Do not delete `runs/` mid-run, because the task index is rebuilt from it. Run only one writer per config at a time.
 7. **Analysis:** `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/*.png`.
 8. **Report PDF:** `pandoc report/REPORT.md -o report/REPORT.pdf --pdf-engine=xelatex --resource-path=report`

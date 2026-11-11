@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.minhash-nightly</string>
+  <key>ProgramArguments</key>
+  <array><string>/Users/fedeshih/Repositories/Minhash-Optimizations-runs/scripts/nightly.sh</string></array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>2</integer><key>Minute</key><integer>10</integer></dict>
+  <key>StandardOutPath</key><string>/Users/fedeshih/Repositories/Minhash-Optimizations-runs/runs/launchd.out</string>
+  <key>StandardErrorPath</key><string>/Users/fedeshih/Repositories/Minhash-Optimizations-runs/runs/launchd.out</string>
+</dict>
+</plist>

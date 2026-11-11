@@ -17,6 +17,10 @@ answers (read back from their workdirs) are replayed into the index. Rate limits
 RESOURCE_EXHAUSTED, quota) write nothing, pause every stream with a doubling backoff and retry
 the same task; after `MAX_RATE_LIMITED` in a row on one task the run stops with exit code 75.
 
+Free-tier quotas: `--request-interval` spaces every model request (not just task starts) and
+`--max-requests` stops cleanly with exit code 76 before a task could cross the budget. Time
+spent waiting for the pacer is recorded as `throttle_s` and excluded from `wall_s`.
+
     python -m assignment2.run_experiments --config both --datasets tickets,hosts --limit 3
 """
 
@@ -52,12 +56,14 @@ RUNS_DIR = ROOT / "runs"
 FIELDS = (
     "dataset", "config", "tid", "seq", "passed", "reused", "reuse_source", "similarity",
     "model_requests", "tool_calls", "input_tokens", "output_tokens", "wall_s", "policy_s",
-    "content_s", "content_chars_in", "content_chars_out", "folds", "error",
+    "content_s", "content_chars_in", "content_chars_out", "folds", "throttle_s", "error",
 )  # fmt: skip
 RATE_LIMIT_MARKERS = ("HTTP 429", "RESOURCE_EXHAUSTED", "quota")
 BACKOFF_START, BACKOFF_CAP = 60.0, 900.0
 MAX_RATE_LIMITED = 6
 EXIT_RATE_LIMITED = 75
+EXIT_BUDGET = 76
+BUDGET_RESERVE = 20  # requests kept free when deciding whether one more task fits
 _SECRET = re.compile(r"(key=)[^&\s]+|AIza[0-9A-Za-z_\-]{20,}")
 
 
@@ -89,6 +95,7 @@ class Gate:
         self._resume_at = 0.0
         self._last_start = float("-inf")
         self.stop = threading.Event()
+        self.budget_hit = threading.Event()
 
     def pause(self, seconds: float) -> None:
         with self._lock:
@@ -103,6 +110,36 @@ class Gate:
             time.sleep(start - now)
         if self.stop.is_set():
             raise _Stop
+
+
+class Pacer:
+    """Shared by all streams: spaces model requests and counts them against a budget."""
+
+    def __init__(self, interval: float = 0.0, budget: int | None = None) -> None:
+        self.interval = interval
+        self.budget = budget
+        self.requests = 0
+        self._lock = threading.Lock()
+        self._last = float("-inf")
+
+    def wait(self) -> float:
+        """Block until the next request may go out; return the seconds waited."""
+        if self.interval <= 0:
+            return 0.0
+        with self._lock:
+            now = time.monotonic()
+            start = max(now, self._last + self.interval)
+            self._last = start
+        if start > now:
+            time.sleep(start - now)
+        return start - now
+
+    def count(self) -> None:
+        with self._lock:
+            self.requests += 1
+
+    def exhausted(self) -> bool:
+        return self.budget is not None and self.requests + BUDGET_RESERVE > self.budget
 
 
 @dataclass
@@ -172,11 +209,13 @@ def _blank(dataset: str, config: str, task: dict) -> dict:
     counters = ("model_requests", "tool_calls", "input_tokens", "output_tokens")
     counters += ("content_chars_in", "content_chars_out", "folds")
     known = {"dataset": dataset, "config": config, "tid": task["tid"], "seq": task["seq"]}
-    known |= zeros | dict.fromkeys(counters, 0)
+    known |= zeros | dict.fromkeys(counters, 0) | {"throttle_s": 0.0}
     return {name: known.get(name) for name in FIELDS}
 
 
-def run_agent(workdir: Path, settings: Settings, record: dict, transcript: Path) -> None:
+def run_agent(
+    workdir: Path, settings: Settings, record: dict, transcript: Path, pacer: Pacer
+) -> None:
     """Run the harness once, filling `record`'s counters. Raises `RateLimited`."""
     use_content = settings.config in ("content", "both")
     reuser = ContentReuser() if use_content else None
@@ -184,9 +223,12 @@ def run_agent(workdir: Path, settings: Settings, record: dict, transcript: Path)
 
     def on_event(kind: str, payload: dict) -> None:
         if kind == "assistant":
+            pacer.count()
             record["model_requests"] += 1
             record["input_tokens"] += payload["usage"]["input"]
             record["output_tokens"] += payload["usage"]["output"]
+            if payload.get("tool_calls"):  # another request follows the tools
+                record["throttle_s"] += pacer.wait()
         elif kind == "tool_start":
             record["tool_calls"] += 1
 
@@ -194,6 +236,7 @@ def run_agent(workdir: Path, settings: Settings, record: dict, transcript: Path)
         str(workdir), model=settings.model, extra_tools=extra, on_event=on_event,
         max_turns=settings.max_turns, enable_subagents=False, persist=False,
     )  # fmt: skip
+    record["throttle_s"] += pacer.wait()
     try:
         harness.run(PROMPT)
     except Exception as error:  # provider faults; tool faults never reach here
@@ -218,6 +261,7 @@ def run_task(
     settings: Settings,
     reuse_policy: ReusePolicy | None,
     grader: Grader,
+    pacer: Pacer,
 ) -> dict:
     """One attempt at one task. Raises `RateLimited` (nothing written but the workdir)."""
     base = settings.runs / settings.config / dataset
@@ -236,11 +280,12 @@ def run_task(
         record.update(reused=True, reuse_source=decision.source_id)
     else:
         try:
-            run_agent(workdir, settings, record, transcript)
+            run_agent(workdir, settings, record, transcript, pacer)
         except RateLimited:
             shutil.rmtree(workdir, ignore_errors=True)
             raise
-    record["wall_s"] = time.perf_counter() - start  # grading is excluded
+    record["wall_s"] = time.perf_counter() - start - record["throttle_s"]  # grading excluded
+    record["throttle_s"] = round(record["throttle_s"], 4)
     answer = read_answer(workdir)
     record["passed"] = _grade(grader, dataset, task["tid"], answer)
     if reuse_policy is not None and record["passed"] and answer is not None:
@@ -280,7 +325,7 @@ def load_done(path: Path) -> dict[str, dict]:
     return {r["tid"]: r for r in kept}
 
 
-def run_stream(dataset: str, settings: Settings, gate: Gate) -> None:
+def run_stream(dataset: str, settings: Settings, gate: Gate, pacer: Pacer) -> None:
     out = settings.out / settings.config / f"{dataset}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     (settings.runs / settings.config / dataset).mkdir(parents=True, exist_ok=True)
@@ -297,14 +342,19 @@ def run_stream(dataset: str, settings: Settings, gate: Gate) -> None:
     for task, task_file in tasks:
         if task["tid"] in done:
             continue
+        if pacer.exhausted():
+            gate.budget_hit.set()
+            gate.stop.set()
+            raise _Stop
         attempt = 0
         while True:
             attempt += 1
             gate.wait()
             try:
-                record = run_task(dataset, task, task_file, settings, reuse_policy, grader)
+                record = run_task(dataset, task, task_file, settings, reuse_policy, grader, pacer)
                 break
-            except RateLimited:
+            except RateLimited as error:
+                print(f"[{settings.config}/{dataset}] {task['tid']} {_redact(str(error))[:300]}")
                 if attempt >= MAX_RATE_LIMITED:
                     gate.stop.set()
                     raise _Stop from None
@@ -322,17 +372,25 @@ def run_stream(dataset: str, settings: Settings, gate: Gate) -> None:
 
 
 def run(
-    datasets: list[str], settings: Settings, workers: int = 4, min_interval: float = 0.0
+    datasets: list[str],
+    settings: Settings,
+    workers: int = 4,
+    min_interval: float = 0.0,
+    pacer: Pacer | None = None,
 ) -> int:
-    """Run every stream; return 0, or `EXIT_RATE_LIMITED` after a stop for rate limits."""
-    gate = Gate(min_interval)
+    """Run every stream; return 0, `EXIT_RATE_LIMITED` after a stop for rate limits, or
+    `EXIT_BUDGET` when the pacer's request budget is spent."""
+    gate, pacer = Gate(min_interval), pacer or Pacer()
     with citation_venues(), ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = [pool.submit(run_stream, d, settings, gate) for d in datasets]
+        futures = [pool.submit(run_stream, d, settings, gate, pacer) for d in datasets]
         for future in futures:
             try:
                 future.result()
             except _Stop:
                 pass
+    if gate.budget_hit.is_set():
+        print(f"Request budget reached ({pacer.requests} of {pacer.budget}); re-run to resume.")
+        return EXIT_BUDGET
     if gate.stop.is_set():
         command = shlex.join([sys.executable, "-m", "assignment2.run_experiments", *settings.argv])
         print(f"Stopped after {MAX_RATE_LIMITED} rate-limited attempts. Resume with:\n{command}")
@@ -360,12 +418,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=None, help="first N tasks per dataset")
     parser.add_argument("--max-turns", type=int, default=40)
     parser.add_argument("--min-interval", type=float, default=0.0, help="seconds between starts")
+    parser.add_argument(
+        "--request-interval", type=float, default=0.0, help="seconds between model requests"
+    )
+    parser.add_argument("--max-requests", type=int, default=None, help="stop before this many")
     args = parser.parse_args(argv)
     settings = Settings(
         config=args.config, model=args.model, out=args.out, runs=args.runs,
         limit=args.limit, max_turns=args.max_turns, argv=argv,
     )  # fmt: skip
-    return run(args.datasets, settings, args.workers, args.min_interval)
+    pacer = Pacer(args.request_interval, args.max_requests)
+    return run(args.datasets, settings, args.workers, args.min_interval, pacer)
 
 
 if __name__ == "__main__":

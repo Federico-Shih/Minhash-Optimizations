@@ -33,7 +33,8 @@ def check_smoke(lines: list[dict]) -> None:
     """The acceptance lines of T4.2."""
     assert len(lines) == len(rx.CONFIGS) * len(DATASETS) * LIMIT
     for line in lines:
-        assert list(line) == list(rx.FIELDS)
+        pre_pacer = [f for f in rx.FIELDS if f != "throttle_s"]  # committed before it
+        assert list(line) in (list(rx.FIELDS), pre_pacer)
         assert not line["error"], line
         if not line["reused"]:
             assert line["model_requests"] > 0 and line["input_tokens"] > 0, line
