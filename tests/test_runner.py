@@ -119,6 +119,27 @@ def test_resume_skips_recorded_tasks_and_reruns_errors(tmp_path: Path, fake: Fak
     assert all(r["error"] is None for r in lines)
 
 
+def test_resume_drops_truncated_last_line_and_reruns(tmp_path: Path, fake: FakeModel) -> None:
+    assert _run(tmp_path, "baseline", "tickets", 2) == 0
+    path = tmp_path / "out" / "baseline" / "tickets.jsonl"
+    good, last = path.read_text().splitlines()
+    path.write_text(good + "\n" + last[: len(last) // 2])  # power cut mid-write, no newline
+    calls = fake.calls
+    assert _run(tmp_path, "baseline", "tickets", 2) == 0
+    assert fake.calls - calls == 3  # only the truncated task reran
+    lines = _lines(tmp_path, "baseline", "tickets")
+    assert [r["tid"] for r in lines] == _first_tids("tickets", 2)
+    assert lines[0] == json.loads(good)
+    assert not path.with_suffix(".jsonl.tmp").exists()
+
+
+def test_load_done_skips_non_object_lines(tmp_path: Path) -> None:
+    path = tmp_path / "x.jsonl"
+    path.write_text('{"tid": "a", "error": null}\n[1, 2]\n"text"\n{"tid": "b", "err\n')
+    assert list(rx.load_done(path)) == ["a"]
+    assert path.read_text() == '{"tid": "a", "error": null}\n'
+
+
 def test_task_config_skips_agent_on_duplicate(tmp_path: Path, fake: FakeModel) -> None:
     assert _run(tmp_path, "task", "hosts", 3) == 0  # the third hosts task repeats history
     lines = _lines(tmp_path, "task", "hosts")

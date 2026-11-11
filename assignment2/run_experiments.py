@@ -22,6 +22,7 @@ the same task; after `MAX_RATE_LIMITED` in a row on one task the run stops with 
 
 import argparse
 import json
+import os
 import re
 import shlex
 import shutil
@@ -252,14 +253,30 @@ def run_task(
     return record
 
 
+def _parse(line: str) -> dict | None:
+    """One JSONL record, or None for a line cut short by a crash mid-write."""
+    try:
+        record = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    return record if isinstance(record, dict) and "tid" in record else None
+
+
 def load_done(path: Path) -> dict[str, dict]:
-    """Recorded tasks without `error`. Error lines are dropped from the file: they rerun."""
+    """Recorded tasks without `error`. Error and unparseable (truncated) lines are dropped
+    from the file, so those tasks rerun; the rewrite goes through a temp file and a rename."""
     if not path.exists():
         return {}
-    records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    lines = [line for line in path.read_text().splitlines() if line.strip()]
+    records = [r for r in map(_parse, lines) if r is not None]
     kept = [r for r in records if not r.get("error")]
-    if len(kept) != len(records):
-        path.write_text("".join(json.dumps(r) + "\n" for r in kept))
+    if len(kept) != len(lines):
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        with tmp.open("w") as handle:
+            handle.write("".join(json.dumps(r) + "\n" for r in kept))
+            handle.flush()
+            os.fsync(handle.fileno())
+        tmp.replace(path)
     return {r["tid"]: r for r in kept}
 
 
@@ -294,8 +311,10 @@ def run_stream(dataset: str, settings: Settings, gate: Gate) -> None:
                 delay = min(BACKOFF_START * 2 ** (attempt - 1), BACKOFF_CAP)
                 print(f"[{settings.config}/{dataset}] {task['tid']} rate-limited, wait {delay}s")
                 gate.pause(delay)
-        with out.open("a") as handle:
+        with out.open("a") as handle:  # flushed to disk: a power cut loses only this task
             handle.write(json.dumps(record) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
         print(
             f"[{settings.config}/{dataset}] {task['tid']} seq={task['seq']} "
             f"passed={record['passed']} reused={record['reused']} error={record['error']}"
