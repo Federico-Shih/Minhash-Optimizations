@@ -1,0 +1,65 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+2026-11-11 23:13 start, budget 450
+stage baseline limit=15 (0 requests so far)
+[baseline/tickets] T-1cb53c HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/tickets] T-1cb53c rate-limited, wait 60.0s
+[baseline/bugs] T-986f57 HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/bugs] T-986f57 rate-limited, wait 60.0s
+[baseline/bugs] T-986f57 HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/bugs] T-986f57 rate-limited, wait 120.0s
+[baseline/tickets] T-1cb53c HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/tickets] T-1cb53c rate-limited, wait 120.0s
+[baseline/bugs] T-986f57 HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/bugs] T-986f57 rate-limited, wait 240.0s
+[baseline/tickets] T-1cb53c HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/tickets] T-1cb53c rate-limited, wait 240.0s
+[baseline/bugs] T-986f57 HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/bugs] T-986f57 rate-limited, wait 480.0s
+[baseline/tickets] T-1cb53c HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/tickets] T-1cb53c rate-limited, wait 480.0s
+[baseline/tickets] T-1cb53c HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/tickets] T-1cb53c rate-limited, wait 900.0s
+[baseline/bugs] T-986f57 HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/bugs] T-986f57 rate-limited, wait 900.0s
+[baseline/tickets] T-1cb53c HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[baseline/bugs] T-986f57 HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+Stopped after 6 rate-limited attempts. Resume with:
+/home/user/Minhash-Optimizations-private/.venv/bin/python3 -m assignment2.run_experiments --config baseline --datasets tickets,bugs,docs,citations,hosts,configs,revisions,logs --limit 15
+2026-11-11 23:47 stopped (75), 10 requests
+2026-11-11 23:47:31 exit 75
