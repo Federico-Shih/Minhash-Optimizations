@@ -1,0 +1,198 @@
+"""Runner wiring with a scripted fake model: no API calls."""
+
+import json
+from pathlib import Path
+
+import pytest
+import spartacus.provider
+
+from assignment2 import run_experiments as rx
+from assignment2.policy import ReusePolicy
+
+USAGE = {"input": 100, "output": 7}
+
+
+class FakeModel:
+    """Reads `reads` one per turn, then writes answer.json, then stops."""
+
+    def __init__(
+        self, reads: tuple[str, ...] = ("task.json",), fail: list[Exception] | None = None
+    ):
+        self.reads = reads
+        self.fail: list[Exception] = fail or []  # raised, in order, by the first calls
+        self.calls = 0
+        self.seen: list[list[dict]] = []
+
+    def __call__(self, model: str, system: str, messages: list, tools: list | None = None) -> dict:
+        self.calls += 1
+        if self.fail:
+            raise self.fail.pop(0)
+        self.seen.append([dict(m) for m in messages])
+        step = sum(1 for m in messages if m["role"] == "assistant")
+        if step < len(self.reads):
+            call = {"name": "read_file", "args": {"path": self.reads[step]}}
+        elif step == len(self.reads):
+            content = json.dumps({"answer": "fake"})
+            call = {"name": "write_file", "args": {"path": "answer.json", "content": content}}
+        else:
+            return {"text": "done", "tool_calls": [], "usage": USAGE}
+        return {"text": "", "tool_calls": [call], "usage": USAGE}
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
+    model = FakeModel()
+    monkeypatch.setattr(spartacus.provider, "complete", model)
+    return model
+
+
+@pytest.fixture
+def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    slept: list[float] = []
+    monkeypatch.setattr(rx.time, "sleep", slept.append)
+    return slept
+
+
+def _run(tmp: Path, config: str, datasets: str, limit: int) -> int:
+    argv = ["--config", config, "--datasets", datasets, "--limit", str(limit)]
+    return rx.main(
+        [*argv, "--out", str(tmp / "out"), "--runs", str(tmp / "runs"), "--workers", "1"]
+    )
+
+
+def _lines(tmp: Path, config: str, dataset: str) -> list[dict]:
+    path = tmp / "out" / config / f"{dataset}.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def _first_tids(dataset: str, n: int) -> list[str]:
+    return [task["tid"] for task, _ in rx.task_files(dataset)[:n]]
+
+
+def test_record_workdir_metrics_and_schema(tmp_path: Path, fake: FakeModel) -> None:
+    assert _run(tmp_path, "baseline", "citations", 1) == 0
+    tid = _first_tids("citations", 1)[0]
+    workdir = tmp_path / "runs" / "baseline" / "citations" / tid
+    names = {p.name for p in workdir.iterdir()}
+    assert {"INSTRUCTIONS.md", "history.jsonl", "task.json", "db.json", "answer.json"} <= names
+    assert not (workdir / ".spartacus").exists()
+    assert json.loads((workdir / "task.json").read_text())["tid"] == tid
+    [line] = _lines(tmp_path, "baseline", "citations")
+    assert tuple(line) == rx.FIELDS
+    assert line["tid"] == tid and line["passed"] is False and line["reused"] is False
+    assert (line["model_requests"], line["tool_calls"]) == (3, 2)
+    assert (line["input_tokens"], line["output_tokens"]) == (300, 21)
+    assert line["error"] is None and line["similarity"] is None and line["wall_s"] >= 0
+    transcript = tmp_path / "runs" / "baseline" / "citations" / f"{tid}.transcript.jsonl"
+    assert len(transcript.read_text().splitlines()) == 6  # user, 3 assistant, 2 tool
+
+
+def test_corpus_workdir_has_scenario_files(tmp_path: Path, fake: FakeModel) -> None:
+    assert _run(tmp_path, "baseline", "hosts", 1) == 0
+    task, _ = rx.task_files("hosts")[0]
+    workdir = tmp_path / "runs" / "baseline" / "hosts" / task["tid"]
+    scenario = rx.scenario_dir("hosts", task["scenario"])
+    for path in scenario.rglob("*"):
+        if path.is_file():
+            assert (workdir / path.relative_to(scenario)).read_text() == path.read_text()
+    assert not (workdir / "db.json").exists()
+
+
+def test_scenario_spelling_is_normalised() -> None:
+    assert rx.scenario_dir("hosts", "flt1646").name == "FLT-1646"
+    assert rx.scenario_dir("hosts", "FLT-1646").name == "FLT-1646"
+
+
+def test_resume_skips_recorded_tasks_and_reruns_errors(tmp_path: Path, fake: FakeModel) -> None:
+    fake.fail = [RuntimeError("HTTP 400 from provider: bad request")]
+    assert _run(tmp_path, "baseline", "tickets", 2) == 0
+    first = _lines(tmp_path, "baseline", "tickets")
+    assert [r["tid"] for r in first] == _first_tids("tickets", 2)
+    assert "HTTP 400" in first[0]["error"] and first[1]["error"] is None
+    calls = fake.calls
+    assert _run(tmp_path, "baseline", "tickets", 3) == 0
+    assert fake.calls - calls == 6  # the errored task and the new third task, 3 calls each
+    lines = _lines(tmp_path, "baseline", "tickets")
+    assert sorted(r["tid"] for r in lines) == sorted(_first_tids("tickets", 3))
+    assert all(r["error"] is None for r in lines)
+
+
+def test_task_config_skips_agent_on_duplicate(tmp_path: Path, fake: FakeModel) -> None:
+    assert _run(tmp_path, "task", "hosts", 3) == 0  # the third hosts task repeats history
+    lines = _lines(tmp_path, "task", "hosts")
+    assert [r["reused"] for r in lines] == [False, False, True]
+    reused = lines[2]
+    assert reused["passed"] is True and reused["model_requests"] == 0 and reused["tool_calls"] == 0
+    assert reused["reuse_source"] and reused["similarity"] == 1.0
+    assert fake.calls == 6
+    workdir = tmp_path / "runs" / "task" / "hosts" / reused["tid"]
+    assert json.loads((workdir / "answer.json").read_text())
+
+
+def test_resume_replays_verified_answers(
+    tmp_path: Path, fake: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _run(tmp_path, "task", "hosts", 3) == 0
+    indexed: list[str] = []
+    original = ReusePolicy.add_verified
+
+    def recording(self: ReusePolicy, task: dict, answer: dict) -> None:
+        indexed.append(task["tid"])
+        original(self, task, answer)
+
+    monkeypatch.setattr(ReusePolicy, "add_verified", recording)
+    assert _run(tmp_path, "task", "hosts", 4) == 0
+    assert indexed[0] == _first_tids("hosts", 3)[2]  # replayed before any new task ran
+    assert len(_lines(tmp_path, "task", "hosts")) == 4
+
+
+def test_content_config_feeds_reuse_on_second_read(tmp_path: Path, fake: FakeModel) -> None:
+    task, _ = rx.task_files("hosts")[0]
+    files = sorted((rx.scenario_dir("hosts", task["scenario"]) / "inventory").iterdir())
+    fake.reads = tuple(f"inventory/{p.name}" for p in files[:2])
+    assert _run(tmp_path, "content", "hosts", 1) == 0
+    tool_texts = [m["text"] for m in fake.seen[-1] if m["role"] == "tool"]
+    assert not tool_texts[0].startswith("[reuse]")
+    assert tool_texts[1].startswith("[reuse]")
+    [line] = _lines(tmp_path, "content", "hosts")
+    assert line["folds"] == 1 and line["content_chars_out"] < line["content_chars_in"]
+    assert line["content_s"] >= 0
+
+
+def test_rate_limit_retries_same_task(tmp_path: Path, fake: FakeModel, sleeps: list[float]) -> None:
+    fake.fail = [RuntimeError("HTTP 429 from host: RESOURCE_EXHAUSTED")] * 2
+    assert _run(tmp_path, "baseline", "tickets", 1) == 0
+    [line] = _lines(tmp_path, "baseline", "tickets")
+    assert line["tid"] == _first_tids("tickets", 1)[0] and line["error"] is None
+    assert line["model_requests"] == 3  # metrics from the successful attempt only
+    assert len(sleeps) == 2 and sleeps[1] > sleeps[0]
+
+
+def test_six_rate_limits_exit_75_then_resume(
+    tmp_path: Path, fake: FakeModel, sleeps: list[float], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.fail = [RuntimeError("HTTP 429 from host: quota exceeded")] * 6
+    assert _run(tmp_path, "baseline", "tickets", 2) == rx.EXIT_RATE_LIMITED
+    assert _lines(tmp_path, "baseline", "tickets") == []
+    assert "assignment2.run_experiments" in capsys.readouterr().out
+    tid = _first_tids("tickets", 1)[0]
+    assert not (tmp_path / "runs" / "baseline" / "tickets" / tid).exists()
+    assert _run(tmp_path, "baseline", "tickets", 2) == 0
+    assert [r["tid"] for r in _lines(tmp_path, "baseline", "tickets")] == _first_tids("tickets", 2)
+
+
+def test_gate_pause_and_interval(sleeps: list[float]) -> None:
+    gate = rx.Gate(min_interval=5.0)
+    gate.wait()
+    gate.wait()
+    assert len(sleeps) == 1 and 4.0 < sleeps[0] <= 5.0
+    gate.pause(60)
+    gate.wait()
+    assert sleeps[-1] > 55
+
+
+def test_secrets_are_redacted() -> None:
+    text = rx._redact("bad url ?key=abc123&x=1 and AIza" + "x" * 30)
+    assert "abc123" not in text and "AIza" not in text

@@ -1,0 +1,353 @@
+"""Live runner: every incoming task of each dataset through one of four configurations.
+
+    baseline  the agent alone
+    task      `ReusePolicy.lookup` first; a reuse writes answer.json and skips the agent
+    content   the agent, with read_file/bash/grep routed through a fresh `ContentReuser`
+    both      task + content
+
+Same model, prompt, tools and settings everywhere. One stream per dataset runs its tasks
+strictly in `seq` order (some duplicates repeat earlier tasks); streams run in a thread pool.
+Each task gets a fresh `runs/<config>/<dataset>/<tid>/` workdir and one JSON line in
+`<out>/<config>/<dataset>.jsonl`. Grading uses the dataset's `verify.grade` and keeps only the
+boolean. A wrong reuse is recorded as a failure and never retried with the agent, since that
+would use the verifier as an oracle.
+
+Resumable: tasks already recorded without `error` are skipped, and for task/both their passed
+answers (read back from their workdirs) are replayed into the index. Rate limits (HTTP 429,
+RESOURCE_EXHAUSTED, quota) write nothing, pause every stream with a doubling backoff and retry
+the same task; after `MAX_RATE_LIMITED` in a row on one task the run stops with exit code 75.
+
+    python -m assignment2.run_experiments --config both --datasets tickets,hosts --limit 3
+"""
+
+import argparse
+import json
+import re
+import shlex
+import shutil
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from spartacus import Harness
+from spartacus.tools import core_tools
+
+from assignment2.content import ContentReuser, wrap_tools
+from assignment2.eval_offline import DATASETS_DIR, ROOT, Grader, citation_venues, load_history
+from assignment2.policy import ReusePolicy
+
+CONFIGS = ("baseline", "task", "content", "both")
+REPORTED = ("tickets", "bugs", "docs", "citations", "hosts", "configs", "revisions", "logs")
+ALL_DATASETS = (*REPORTED, "code", "threads")
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+PROMPT = (
+    "Read INSTRUCTIONS.md and complete the task in task.json. Write your answer to answer.json."
+)
+OUT_DIR = ROOT / "results" / "raw"
+RUNS_DIR = ROOT / "runs"
+FIELDS = (
+    "dataset", "config", "tid", "seq", "passed", "reused", "reuse_source", "similarity",
+    "model_requests", "tool_calls", "input_tokens", "output_tokens", "wall_s", "policy_s",
+    "content_s", "content_chars_in", "content_chars_out", "folds", "error",
+)  # fmt: skip
+RATE_LIMIT_MARKERS = ("HTTP 429", "RESOURCE_EXHAUSTED", "quota")
+BACKOFF_START, BACKOFF_CAP = 60.0, 900.0
+MAX_RATE_LIMITED = 6
+EXIT_RATE_LIMITED = 75
+_SECRET = re.compile(r"(key=)[^&\s]+|AIza[0-9A-Za-z_\-]{20,}")
+
+
+class RateLimited(Exception):
+    """The provider ran out of quota; the attempt leaves no trace and is retried."""
+
+
+class _Stop(Exception):
+    """Another stream asked every stream to stop."""
+
+
+def is_rate_limit(error: BaseException) -> bool:
+    return any(marker in str(error) for marker in RATE_LIMIT_MARKERS)
+
+
+def _redact(text: str) -> str:
+    return _SECRET.sub(lambda m: (m.group(1) or "") + "<redacted>", text)
+
+
+class Gate:
+    """Shared by all streams: one rate-limit pause and an optional spacing of task starts.
+
+    Each wait is a single `time.sleep`, never a polling loop, so time can be faked in tests.
+    """
+
+    def __init__(self, min_interval: float = 0.0) -> None:
+        self.min_interval = min_interval
+        self._lock = threading.Lock()
+        self._resume_at = 0.0
+        self._last_start = float("-inf")
+        self.stop = threading.Event()
+
+    def pause(self, seconds: float) -> None:
+        with self._lock:
+            self._resume_at = max(self._resume_at, time.monotonic() + seconds)
+
+    def wait(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            start = max(now, self._resume_at, self._last_start + self.min_interval)
+            self._last_start = start
+        if start > now:
+            time.sleep(start - now)
+        if self.stop.is_set():
+            raise _Stop
+
+
+@dataclass
+class Settings:
+    config: str
+    model: str = DEFAULT_MODEL
+    out: Path = OUT_DIR
+    runs: Path = RUNS_DIR
+    limit: int | None = None
+    max_turns: int = 40
+    argv: list[str] = field(default_factory=list)
+
+
+def task_files(dataset: str) -> list[tuple[dict, Path]]:
+    """Incoming tasks with their files, in ascending `seq`."""
+    files = (DATASETS_DIR / dataset / "env" / "incoming").glob("*.json")
+    pairs = [(json.loads(f.read_text()), f) for f in files]
+    return sorted(pairs, key=lambda pair: pair[0]["seq"])
+
+
+def _alnum(text: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", text.upper())
+
+
+def scenario_dir(dataset: str, scenario: str) -> Path:
+    """Scenario ids vary in spelling (`FLT1646`, `flt-1646`); match the directory name."""
+    root = DATASETS_DIR / dataset / "env" / "scenarios"
+    for path in root.iterdir():
+        if path.is_dir() and _alnum(path.name) == _alnum(scenario):
+            return path
+    raise FileNotFoundError(f"no scenario directory for {scenario!r} in {root}")
+
+
+def build_workdir(workdir: Path, dataset: str, task: dict, task_file: Path) -> None:
+    """Fresh copy of what the agent expects: instructions, history, task, db, scenario files."""
+    env = DATASETS_DIR / dataset / "env"
+    shutil.rmtree(workdir, ignore_errors=True)
+    workdir.mkdir(parents=True)
+    shutil.copyfile(env / "INSTRUCTIONS.md", workdir / "INSTRUCTIONS.md")
+    shutil.copyfile(env / "history.jsonl", workdir / "history.jsonl")
+    shutil.copyfile(task_file, workdir / "task.json")
+    if (env / "db.json").exists():
+        shutil.copyfile(env / "db.json", workdir / "db.json")
+    if (env / "scenarios").is_dir() and task.get("scenario"):
+        shutil.copytree(scenario_dir(dataset, str(task["scenario"])), workdir, dirs_exist_ok=True)
+
+
+def read_answer(workdir: Path) -> dict | None:
+    try:
+        answer = json.loads((workdir / "answer.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return answer if isinstance(answer, dict) else None
+
+
+def _grade(grader: Grader, dataset: str, tid: str, answer: dict | None) -> bool:
+    if answer is None:
+        return False
+    try:
+        return grader(dataset, tid, answer)
+    except Exception:  # noqa: BLE001 - a malformed answer can crash a verifier: a fail
+        return False
+
+
+def _blank(dataset: str, config: str, task: dict) -> dict:
+    zeros = {"passed": False, "reused": False, "wall_s": 0.0, "policy_s": 0.0, "content_s": 0.0}
+    counters = ("model_requests", "tool_calls", "input_tokens", "output_tokens")
+    counters += ("content_chars_in", "content_chars_out", "folds")
+    known = {"dataset": dataset, "config": config, "tid": task["tid"], "seq": task["seq"]}
+    known |= zeros | dict.fromkeys(counters, 0)
+    return {name: known.get(name) for name in FIELDS}
+
+
+def run_agent(workdir: Path, settings: Settings, record: dict, transcript: Path) -> None:
+    """Run the harness once, filling `record`'s counters. Raises `RateLimited`."""
+    use_content = settings.config in ("content", "both")
+    reuser = ContentReuser() if use_content else None
+    extra = wrap_tools(core_tools(str(workdir)), reuser) if reuser is not None else None
+
+    def on_event(kind: str, payload: dict) -> None:
+        if kind == "assistant":
+            record["model_requests"] += 1
+            record["input_tokens"] += payload["usage"]["input"]
+            record["output_tokens"] += payload["usage"]["output"]
+        elif kind == "tool_start":
+            record["tool_calls"] += 1
+
+    harness = Harness(
+        str(workdir), model=settings.model, extra_tools=extra, on_event=on_event,
+        max_turns=settings.max_turns, enable_subagents=False, persist=False,
+    )  # fmt: skip
+    try:
+        harness.run(PROMPT)
+    except Exception as error:  # provider faults; tool faults never reach here
+        if is_rate_limit(error):
+            raise RateLimited(str(error)) from error
+        record["error"] = _redact(f"{type(error).__name__}: {error}")[:500]
+    finally:
+        with transcript.open("w") as handle:
+            for message in harness.messages:
+                handle.write(json.dumps(message, default=str) + "\n")
+    if reuser is not None:
+        record["content_s"] = round(reuser.stats["seconds"], 4)
+        record["content_chars_in"] = reuser.stats["chars_in"]
+        record["content_chars_out"] = reuser.stats["chars_out"]
+        record["folds"] = reuser.stats["folded"]
+
+
+def run_task(
+    dataset: str,
+    task: dict,
+    task_file: Path,
+    settings: Settings,
+    reuse_policy: ReusePolicy | None,
+    grader: Grader,
+) -> dict:
+    """One attempt at one task. Raises `RateLimited` (nothing written but the workdir)."""
+    base = settings.runs / settings.config / dataset
+    workdir, transcript = base / task["tid"], base / f"{task['tid']}.transcript.jsonl"
+    build_workdir(workdir, dataset, task, task_file)
+    transcript.unlink(missing_ok=True)
+    record = _blank(dataset, settings.config, task)
+    start = time.perf_counter()
+    decision = None
+    if reuse_policy is not None:
+        decision = reuse_policy.lookup(task)
+        record["policy_s"] = time.perf_counter() - start
+        record["similarity"] = round(decision.similarity, 4)
+    if decision is not None and decision.reuse and decision.answer is not None:
+        (workdir / "answer.json").write_text(json.dumps(decision.answer, indent=2) + "\n")
+        record.update(reused=True, reuse_source=decision.source_id)
+    else:
+        try:
+            run_agent(workdir, settings, record, transcript)
+        except RateLimited:
+            shutil.rmtree(workdir, ignore_errors=True)
+            raise
+    record["wall_s"] = time.perf_counter() - start  # grading is excluded
+    answer = read_answer(workdir)
+    record["passed"] = _grade(grader, dataset, task["tid"], answer)
+    if reuse_policy is not None and record["passed"] and answer is not None:
+        t0 = time.perf_counter()
+        reuse_policy.add_verified(task, answer)
+        spent = time.perf_counter() - t0
+        record["policy_s"] += spent
+        record["wall_s"] += spent
+    record["wall_s"], record["policy_s"] = round(record["wall_s"], 4), round(record["policy_s"], 4)
+    return record
+
+
+def load_done(path: Path) -> dict[str, dict]:
+    """Recorded tasks without `error`. Error lines are dropped from the file: they rerun."""
+    if not path.exists():
+        return {}
+    records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    kept = [r for r in records if not r.get("error")]
+    if len(kept) != len(records):
+        path.write_text("".join(json.dumps(r) + "\n" for r in kept))
+    return {r["tid"]: r for r in kept}
+
+
+def run_stream(dataset: str, settings: Settings, gate: Gate) -> None:
+    out = settings.out / settings.config / f"{dataset}.jsonl"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    (settings.runs / settings.config / dataset).mkdir(parents=True, exist_ok=True)
+    tasks = task_files(dataset)[: settings.limit]
+    done, grader = load_done(out), Grader()
+    reuse_policy = None
+    if settings.config in ("task", "both"):
+        reuse_policy = ReusePolicy(dataset, load_history(dataset))
+        for task, _file in tasks:  # rebuild the index from earlier verified answers
+            rec = done.get(task["tid"])
+            workdir = settings.runs / settings.config / dataset / task["tid"]
+            if rec is not None and rec["passed"] and (answer := read_answer(workdir)):
+                reuse_policy.add_verified(task, answer)
+    for task, task_file in tasks:
+        if task["tid"] in done:
+            continue
+        attempt = 0
+        while True:
+            attempt += 1
+            gate.wait()
+            try:
+                record = run_task(dataset, task, task_file, settings, reuse_policy, grader)
+                break
+            except RateLimited:
+                if attempt >= MAX_RATE_LIMITED:
+                    gate.stop.set()
+                    raise _Stop from None
+                delay = min(BACKOFF_START * 2 ** (attempt - 1), BACKOFF_CAP)
+                print(f"[{settings.config}/{dataset}] {task['tid']} rate-limited, wait {delay}s")
+                gate.pause(delay)
+        with out.open("a") as handle:
+            handle.write(json.dumps(record) + "\n")
+        print(
+            f"[{settings.config}/{dataset}] {task['tid']} seq={task['seq']} "
+            f"passed={record['passed']} reused={record['reused']} error={record['error']}"
+        )
+
+
+def run(
+    datasets: list[str], settings: Settings, workers: int = 4, min_interval: float = 0.0
+) -> int:
+    """Run every stream; return 0, or `EXIT_RATE_LIMITED` after a stop for rate limits."""
+    gate = Gate(min_interval)
+    with citation_venues(), ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futures = [pool.submit(run_stream, d, settings, gate) for d in datasets]
+        for future in futures:
+            try:
+                future.result()
+            except _Stop:
+                pass
+    if gate.stop.is_set():
+        command = shlex.join([sys.executable, "-m", "assignment2.run_experiments", *settings.argv])
+        print(f"Stopped after {MAX_RATE_LIMITED} rate-limited attempts. Resume with:\n{command}")
+        return EXIT_RATE_LIMITED
+    return 0
+
+
+def _datasets(value: str) -> list[str]:
+    names = [name.strip() for name in value.split(",") if name.strip()]
+    unknown = [name for name in names if name not in ALL_DATASETS]
+    if unknown or not names:
+        raise argparse.ArgumentTypeError(f"unknown datasets {unknown}; choose from {ALL_DATASETS}")
+    return names
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    parser = argparse.ArgumentParser(prog="python -m assignment2.run_experiments")
+    parser.add_argument("--config", choices=CONFIGS, required=True)
+    parser.add_argument("--datasets", type=_datasets, default=list(REPORTED))
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--out", type=Path, default=OUT_DIR)
+    parser.add_argument("--runs", type=Path, default=RUNS_DIR, help="per-task working dirs")
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--limit", type=int, default=None, help="first N tasks per dataset")
+    parser.add_argument("--max-turns", type=int, default=40)
+    parser.add_argument("--min-interval", type=float, default=0.0, help="seconds between starts")
+    args = parser.parse_args(argv)
+    settings = Settings(
+        config=args.config, model=args.model, out=args.out, runs=args.runs,
+        limit=args.limit, max_turns=args.max_turns, argv=argv,
+    )  # fmt: skip
+    return run(args.datasets, settings, args.workers, args.min_interval)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
