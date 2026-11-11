@@ -112,8 +112,111 @@ def _generic_text(rec: dict) -> str:
 
 GENERIC_RULE = Rule(_generic_key, _generic_text, _answer_field, key_sufficient=False, threshold=0.9)
 
+
+def _fields(*names: str) -> Callable[[dict], dict | None]:
+    """Record rules below: each key encodes its dataset's INSTRUCTIONS.md Validation section.
+    Answer = these fields of a history record; None (not indexed) if any is missing."""
+    return lambda rec: {n: rec[n] for n in names} if all(rec.get(n) for n in names) else None
+
+
+def _key_text(key_fn: Callable[[dict], Key | None]) -> Callable[[dict], str]:
+    """Canonical text for key-sufficient rules: equal keys give equal text (similarity 1.0)."""
+    return lambda rec: "" if (key := key_fn(rec)) is None else str(key)
+
+
+def _joined(*names: str) -> Callable[[dict], str]:
+    return lambda rec: "\n".join(str(rec.get(n) or "") for n in names)
+
+
+def _ticket_key(rec: dict) -> Key | None:
+    digits = re.sub(r"\D", "", str(rec.get("error_code") or ""))
+    product, platform = _alnum(rec.get("product")), _alnum(rec.get("platform"))
+    return (product, "E" + digits, platform) if digits and product and platform else None
+
+
+def _bug_key(rec: dict) -> Key | None:
+    """(exception class, top frame as dotted path without line numbers, series major.minor)."""
+    exception = str(rec.get("exception") or "").strip().split(".")[-1].lower()
+    frame = re.sub(r":\d+", "", str(rec.get("top_frame") or "").strip().lower())
+    frame = re.sub(r"\.py\b", "", frame).replace("::", ".").replace("/", ".")
+    series = re.search(r"\d+\.\d+", str(rec.get("version") or ""))
+    return (exception, frame, series[0]) if exception and frame and series else None
+
+
+# Not sufficient: the cue lives in the prose. Tickets: cue-flipped twins reach 0.53, edited
+# duplicates start at 0.65. Bugs: same-key different-cue pairs reach 0.24, paraphrases 0.29.
+TICKETS_RULE = Rule(_ticket_key, _joined("subject", "body"), _fields("resolution_id"), False, 0.60)
+BUGS_RULE = Rule(_bug_key, _joined("title", "body", "stacktrace"),
+                 _fields("component", "root_cause"), False, 0.27)  # fmt: skip
+
+_DOC_ID = re.compile(r"\b(CHG|INC|POL)-\d{3,4}\b|\bREL-\d+\.\d+\b", re.IGNORECASE)
+_DOC_STATUS = {  # per family, in the published scan order; stems cover every inflection
+    "CHG": [("approved", r"approv|authori[sz]"), ("rejected", r"reject|declin"),
+            ("request", r"request|pending")],
+    "INC": [("resolved", r"resolv|\bclos(?:e|ed|es|ing)\b"),
+            ("open", r"ongoing|under\s+investigation")],
+    "POL": [("final", r"effective|in\s+force"), ("draft", r"draft|for\s+comment")],
+    "REL": [("release", r"")],  # release notes carry no status word: one class
+}  # fmt: skip
+
+
+def _doc_key(rec: dict) -> Key | None:
+    """(identifier, status class). Only the family's own classes are scanned, so a stray
+    word from another family's vocabulary cannot pick the class."""
+    title, body = str(rec.get("title") or ""), str(rec.get("body") or "").lower()
+    match = _DOC_ID.search(title) or _DOC_ID.search(body)
+    ident = match[0].upper() if match else ""
+    status = next((c for c, s in _DOC_STATUS.get(ident[:3], []) if re.search(s, body)), None)
+    return (ident, status) if status else None
+
+
+# A reused memo answer must point `duplicate_of` at the matched history record.
+DOCS_RULE = Rule(_doc_key, _key_text(_doc_key), lambda r: {"category": r["category"],
+                 "duplicate_of": r["hid"]} if r.get("category") else None, True, 1.0)  # fmt: skip
+_ET_AL = re.compile(r"et\.?\s*al\.?", re.IGNORECASE)
+
+
+def _author(name: str) -> tuple[str, str] | None:
+    """(surname, first initial) from `First Last`, `F. Last`, `Last, First` or `Last,F`."""
+    if _ET_AL.fullmatch(name):
+        return None  # only allowed as the trailing marker
+    surname, _, given = name.partition(",")
+    if not given:
+        given, _, surname = name.strip().partition(" ")
+    surname, given = _alnum(surname), _alnum(given)
+    return (surname, given[0]) if surname and given else None
+
+
+def citation_rule(venues: list[dict] | None = None) -> Rule:
+    """Key = the five graded values. `venues` (db.json's list) merges a venue's full name and
+    abbreviations; without it each spelling is its own key: fewer reuses, never wrong."""
+    alias: dict[str, str] = {}
+    for venue in venues or []:
+        names = [venue.get("name"), *venue.get("abbrev", [])]
+        alias |= {_alnum(n): _alnum(names[1] if len(names) > 1 else names[0]) for n in names}
+
+    def key(rec: dict) -> Key | None:
+        cite = rec.get("citation")
+        if not isinstance(cite, dict) or not isinstance(cite.get("authors"), list):
+            return None
+        names = [str(a).strip() for a in cite["authors"]]
+        et_al = bool(names) and _ET_AL.fullmatch(names[-1]) is not None
+        authors = tuple(_author(n) for n in (names[:-1] if et_al else names))
+        doi = str(cite.get("doi") or "").strip().lower()
+        doi = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:)\s*", "", doi)
+        title = " ".join(re.findall(r"[a-z0-9]+", str(cite.get("title") or "").lower()))
+        venue, year = _alnum(cite.get("venue")), str(cite.get("year") or "").strip()
+        if not authors or None in authors or not title or not venue or not year.isdigit():
+            return None
+        return (doi, title, (authors, et_al), alias.get(venue, venue), int(year))
+
+    return Rule(key, _key_text(key), lambda rec: rec.get("verdict"), True, 1.0)
+
+
 _CORPUS_DATASETS = ("hosts", "configs", "code", "threads", "revisions", "logs")
 RULES: dict[str, Rule] = {name: CORPUS_RULE for name in _CORPUS_DATASETS}
+RULES |= {"tickets": TICKETS_RULE, "bugs": BUGS_RULE, "docs": DOCS_RULE}
+RULES["citations"] = citation_rule()  # callers holding db.json may re-register with venues
 
 
 def rule_for(dataset: str, sample: dict | None = None) -> Rule:
