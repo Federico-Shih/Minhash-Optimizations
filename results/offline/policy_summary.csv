@@ -1,0 +1,12 @@
+# Offline replay, no model: non-reused tasks are never indexed (no verified answer), so reuse counts are a lower bound on the live run.
+dataset,tasks,reused,reused_correct,reused_wrong,reuse_rate,threshold
+tickets,70,13,13,0,0.186,0.611
+bugs,60,16,16,0,0.267,0.313
+docs,60,19,19,0,0.317,1.000
+citations,70,24,24,0,0.343,1.000
+hosts,40,13,13,0,0.325,1.000
+configs,40,13,13,0,0.325,1.000
+code,40,13,13,0,0.325,1.000
+threads,40,12,12,0,0.300,1.000
+revisions,40,11,11,0,0.275,1.000
+logs,40,12,12,0,0.300,1.000
