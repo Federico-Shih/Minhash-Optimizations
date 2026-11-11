@@ -1,0 +1,24 @@
+[project]
+name = "minhash-optimizations"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "spartacus @ git+https://github.com/sahiljoshi515/Spartacus@711db625b3513a34c6521010ea64a35635825b5a",
+]
+
+[dependency-groups]
+dev = ["pytest", "ruff", "pyright", "matplotlib"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["assignment2/datasets"]
+
+[tool.pyright]
+typeCheckingMode = "basic"
+include = ["assignment2", "tests"]
+exclude = ["assignment2/datasets"]
+pythonVersion = "3.13"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: calls the Gemini API (needs GEMINI_API_KEY)"]
