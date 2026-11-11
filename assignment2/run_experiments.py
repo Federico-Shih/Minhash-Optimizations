@@ -188,11 +188,21 @@ def build_workdir(workdir: Path, dataset: str, task: dict, task_file: Path) -> N
 
 
 def read_answer(workdir: Path) -> dict | None:
+    return read_answer_file(workdir / "answer.json")
+
+
+def read_answer_file(path: Path) -> dict | None:
     try:
-        answer = json.loads((workdir / "answer.json").read_text())
+        answer = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
     return answer if isinstance(answer, dict) else None
+
+
+def answer_copy(settings: "Settings", dataset: str, tid: str) -> Path:
+    """Committed copy of a verified answer, so the reuse index survives a fresh checkout
+    (cloud runs lose the gitignored `runs/` workdirs between days)."""
+    return settings.out / "answers" / settings.config / dataset / f"{tid}.json"
 
 
 def _grade(grader: Grader, dataset: str, tid: str, answer: dict | None) -> bool:
@@ -337,7 +347,12 @@ def run_stream(dataset: str, settings: Settings, gate: Gate, pacer: Pacer) -> No
         for task, _file in tasks:  # rebuild the index from earlier verified answers
             rec = done.get(task["tid"])
             workdir = settings.runs / settings.config / dataset / task["tid"]
-            if rec is not None and rec["passed"] and (answer := read_answer(workdir)):
+            if rec is None or not rec["passed"]:
+                continue
+            answer = read_answer(workdir) or read_answer_file(
+                answer_copy(settings, dataset, rec["tid"])
+            )
+            if answer:
                 reuse_policy.add_verified(task, answer)
     for task, task_file in tasks:
         if task["tid"] in done:
@@ -361,6 +376,11 @@ def run_stream(dataset: str, settings: Settings, gate: Gate, pacer: Pacer) -> No
                 delay = min(BACKOFF_START * 2 ** (attempt - 1), BACKOFF_CAP)
                 print(f"[{settings.config}/{dataset}] {task['tid']} rate-limited, wait {delay}s")
                 gate.pause(delay)
+        if reuse_policy is not None and record["passed"]:
+            answer = read_answer(settings.runs / settings.config / dataset / task["tid"])
+            copy = answer_copy(settings, dataset, task["tid"])
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_text(json.dumps(answer, indent=2) + "\n")
         with out.open("a") as handle:  # flushed to disk: a power cut loses only this task
             handle.write(json.dumps(record) + "\n")
             handle.flush()

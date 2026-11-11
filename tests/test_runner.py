@@ -249,3 +249,22 @@ def test_nightly_stages_keep_configs_on_the_same_tasks() -> None:
     assert [c for c, _, _ in plan[:4]] == ["baseline", "task", "content", "both"]
     assert {limit for _, limit, _ in plan[:4]} == {15} and plan[-1][1] == 30
     assert plan[2][2] == plan[3][2] == nightly.FILE_DATASETS
+
+
+def test_resume_replays_answers_without_workdirs(
+    tmp_path: Path, fake: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    assert _run(tmp_path, "task", "hosts", 3) == 0
+    shutil.rmtree(tmp_path / "runs")  # a fresh cloud checkout has no workdirs
+    indexed: list[str] = []
+    original = ReusePolicy.add_verified
+
+    def recording(self: ReusePolicy, task: dict, answer: dict) -> None:
+        indexed.append(task["tid"])
+        original(self, task, answer)
+
+    monkeypatch.setattr(ReusePolicy, "add_verified", recording)
+    assert _run(tmp_path, "task", "hosts", 4) == 0
+    assert indexed[0] == _first_tids("hosts", 3)[2]
