@@ -1,0 +1,224 @@
+---
+title: "MinHash for Efficient Agent Trajectories"
+subtitle: "COMP 480/580 Assignment 2 — Report (draft)"
+geometry: margin=2.2cm
+fontsize: 10pt
+---
+
+> **Draft.** Everything below that depends only on committed offline results (`results/offline/`) and the smoke run (`results/smoke/`) is filled in. Live results from the four full runs are not finished yet; their places are marked *Pending*. No number in this draft comes from anywhere but a committed file.
+
+# 1. Problem and approach
+
+An agent that answers a stream of support, bug, document, citation and operations tasks repeats work in two ways. Some incoming tasks are duplicates of tasks whose answers were already verified, and some tool calls return text the model has already read with small changes (host inventories, config files, document revisions). We use MinHash in two layers to cut that repeated work while keeping verified accuracy:
+
+1. **Task-level reuse** (`assignment2/policy.py`): before running the agent, look up the incoming task among verified tasks. Reuse a stored answer only when retrieval, a per-dataset field validator and an exact similarity check all agree. Otherwise run the agent.
+2. **Content-level reuse** (`assignment2/content.py`): during a run, when a tool output is a near-duplicate of an output the model already saw in full, send the model only the exact line differences. If that does not save enough, send the original output.
+
+A wrong answer caused by reuse counts as a failure. Every design choice below follows from one rule: when unsure, do not reuse.
+
+# 2. Setup
+
+- **Datasets (8):** `tickets`, `bugs`, `docs`, `citations` (record datasets) and `hosts`, `configs`, `revisions`, `logs` (corpus datasets). `logs` is kept on purpose as the control for content reuse (section 5.2).
+- **Why `code` and `threads` were left out of the live runs.** Both are still supported offline (`policy.py` handles all ten datasets, `content.py` is generic, and both appear in `results/offline/`). `code` behaves like `configs` for content reuse (66.1 % offline saving), so it adds little new. `threads` is a second "content reuse declines" case next to `logs` (0.0 % at the shipped settings); at `max_ratio` 0.9 it folds 206 of 710 files for only 4.5 % saving. Leaving out two datasets also keeps the full run within the API quota.
+- **Model:** `gemini-3.5-flash-lite` in all four configurations, through the unmodified Spartacus harness pinned to commit `711db625b3513a34c6521010ea64a35635825b5a`.
+- **Harness settings:** `max_turns=40`, `enable_subagents=False`, `persist=False`, with our tools passed as `extra_tools` and metrics collected through `on_event`. `persist=False` keeps `.spartacus/sessions/` out of the workdir, so `list_files` never shows the agent its own session logs.
+- **Prompt:** one constant in every configuration: `Read INSTRUCTIONS.md and complete the task in task.json. Write your answer to answer.json.`
+- **Seed:** MinHash hash parameters come from `random.Random(480)`.
+- **Temperature caveat:** the provider fixes temperature at 0.4 and we do not patch the harness, so live runs are not bit-reproducible. Offline results are fully deterministic.
+
+# 3. Methodology
+
+## 3.1 MinHash and LSH (`minhash.py`)
+
+- **Tokens and shingles.** Text is lower-cased and split into runs of `[a-z0-9]+`. Shingles are word 3-grams; a text with fewer than three tokens gives one shingle of its joined tokens. For the content layer only, `mask_numbers=True` turns every digit run, and every all-hex token containing a digit, into `0`, so files that differ only in ids and counters look identical when we search for candidates.
+- **Signatures.** 128 hash functions. Each shingle gets a 64-bit base hash from `hashlib.blake2b(digest_size=8)` (not Python's salted `hash`), then 128 universal hashes $(a x + b) \bmod (2^{61}-1)$ with $a, b$ drawn once from `random.Random(480)`. Component $i$ is the minimum over the set. Signatures are identical across processes, and a test checks this.
+- **LSH banding.** bands $\times$ rows $= 128$. The probability that a pair with Jaccard $s$ becomes a candidate is $1-(1-s^{r})^{b}$:
+
+| Index | s = 0.1 | 0.2 | 0.3 | 0.5 | 0.7 |
+|---|---:|---:|---:|---:|---:|
+| task layer, 64 x 2 | 0.474 | 0.927 | 0.998 | 1.000 | 1.000 |
+| content layer, 32 x 4 | 0.003 | 0.050 | 0.229 | 0.873 | 1.000 |
+
+The task layer uses 64 x 2 because the manifests publish paraphrased true duplicates at raw Jaccard 0.10–0.39. Recall must stay high at 0.2–0.3, and false candidates are cheap because the validator and an exact check follow. The content layer uses 32 x 4 because a fold only pays off for outputs that are already very similar (`sim_threshold` 0.5).
+
+**Decisions use exact Jaccard.** Signatures and LSH only pick candidates. Every reuse decision recomputes exact Jaccard on the stored shingle sets, so estimator noise can never cause a reuse by itself.
+
+## 3.2 Task-level reuse policy (`policy.py`)
+
+Each dataset is a small `Rule`: a `key` (the fields the dataset's published validation rule says must match, normalised; `None` means never reuse), a `text` that is shingled, how to read a verified `answer`, whether the key is *sufficient*, and a default threshold. `lookup(task)` works as follows:
+
+1. MinHash the task text and query the 64 x 2 LSH index.
+2. Keep only candidates whose key equals the task's key (the **validator**).
+3. Compute exact Jaccard on the survivors and take the best one.
+4. Reuse only if that similarity is at least the threshold. The reason is recorded: `no-candidate`, `key-mismatch`, `below-threshold`, `unkeyable` or `reused`.
+
+| Dataset | Key (normalised) | Sufficient? | Text shingled | Threshold (default → effective) |
+|---|---|---|---|---|
+| tickets | product, error code, platform | no | subject + body | 0.60 → 0.611 |
+| bugs | exception, normalised top frame, version series | no | title + body + trace | 0.27 → 0.313 |
+| docs | identifier, status class | yes | key rendering | 1.0 |
+| citations | DOI, title, authors, venue, year | yes | key rendering | 1.0 |
+| corpus datasets | scenario, kind, target | yes | key rendering | 1.0 |
+
+Bugs normalisation drops the exception's module prefix, treats `a.b.c.fn` and `a/b/c.py::fn` as the same frame without line numbers, and keeps the version as `major.minor`. Citation venues are matched through the abbreviations published in `db.json`.
+
+When the key is sufficient, the shingled text is a canonical rendering of the key, so a true duplicate scores 1.0 whatever its wording. That recovers paraphrases whose raw Jaccard is about 0.2 without lowering any threshold on raw text.
+
+**Calibration guard.** For rules that are not sufficient, the effective threshold is $\max(\text{default}, J^* + 0.08)$, where $J^*$ is the highest exact Jaccard between history records with equal keys and different answers. History twins are the published hard negatives, so the guard needs no hidden data. It raised tickets from 0.60 to 0.611 and bugs from 0.27 to 0.313 (`policy_summary.csv`).
+
+**Indexing and failures.** History records are indexed with their verified answers, and incoming tasks only after `verify.py` passes (`add_verified`). A wrong reuse is recorded as a failure and never retried with the agent, because a retry would use the verifier as an oracle. Citation venue aliases come from `db.json` and are passed into the rule by the runner, so `policy.py` reads no dataset files. The three modules import only the standard library and each other; a test checks that.
+
+## 3.3 Content-level folding (`content.py`)
+
+One `ContentReuser` per trajectory wraps `read_file`, `bash` and `grep` (same name and spec). For each output:
+
+1. Outputs shorter than 12 lines, or starting with `ERROR`/`BLOCKED`, pass through.
+2. An exact repeat of an output shown in full becomes one `[reuse] … identical to …` line.
+3. Otherwise, MinHash the **number-masked** shingles and query a 32 x 4 LSH of earlier outputs. Only outputs shown in full are indexed, so a reference is always text the model has seen.
+4. For the best candidate at or above `sim_threshold = 0.5`, compute an exact line diff (`difflib.SequenceMatcher`, `autojunk=False`) on the **raw, unmasked** lines. Masking only finds candidates, so every number, identifier and value that differs is shown verbatim.
+5. The fold has a header naming the reference, each changed line once with its line number, `+` lines added, `-` reference lines removed (with their text), and a trailer with the total line count.
+6. **Savings rule:** if the fold is longer than `max_ratio = 0.7` of the original, send the original and index it as a new reference.
+
+Folds are lossless: `reconstruct(reference, fold)` rebuilds the original, and both the tests and the offline evaluation assert this for every fold. The format was changed during development. Showing both old and new text left hosts file 2 vs file 1 at 62 % of its length, so we show only the new text, which brings it to about 34 %.
+
+# 4. Experiment design
+
+- **Configurations:** `baseline`, `task`, `content`, `both`. Same model, prompt, tools, `max_turns=40` and tasks in all four.
+- **Runner** (`assignment2/run_experiments.py`): one stream per dataset in a thread pool, tasks in strict ascending `seq` order, because some duplicates repeat earlier incoming tasks. Each task gets a fresh workdir (`INSTRUCTIONS.md`, `history.jsonl`, `task.json`, `db.json` for citations, scenario files for corpus datasets).
+- **Grading:** the dataset's own `verify.grade`. A task passes only when every check passes; a missing or invalid answer fails. The runner receives only pass/fail.
+- **Metrics per task** (`results/raw/<config>/<dataset>.jsonl`): passed, reused, reuse source and similarity, model requests, tool calls, input and output tokens, `wall_s` (lookup + agent + content + `add_verified`; grading and rate-limit sleeps excluded), `policy_s`, `content_s`, content chars in and out, folds.
+- **Rate limits and resume:** a provider error with `HTTP 429`, `RESOURCE_EXHAUSTED` or `quota` writes no line. The runner discards the workdir, sleeps (60 s doubling, capped at 15 min) and retries the same task, with the pause shared across streams. After 6 consecutive rate-limited attempts it exits with code 75 and prints the resume command. Resume skips finished tasks, rebuilds the task index from saved verified answers, and tolerates a truncated last JSONL line. Each line is fsynced.
+
+# 5. Offline results (no model)
+
+## 5.1 Task-level reuse
+
+`eval_offline policy` replays each stream in `seq` order with no agent and grades every reuse with `verify.py`. Non-reused tasks are never indexed, so these counts are a **lower bound** on live reuse. From `results/offline/policy_summary.csv`:
+
+| Dataset | Tasks | Reused | Correct | Wrong | Reuse rate | Threshold |
+|---|---:|---:|---:|---:|---:|---:|
+| tickets | 70 | 13 | 13 | 0 | 0.186 | 0.611 |
+| bugs | 60 | 16 | 16 | 0 | 0.267 | 0.313 |
+| docs | 60 | 19 | 19 | 0 | 0.317 | 1.000 |
+| citations | 70 | 24 | 24 | 0 | 0.343 | 1.000 |
+| hosts | 40 | 13 | 13 | 0 | 0.325 | 1.000 |
+| configs | 40 | 13 | 13 | 0 | 0.325 | 1.000 |
+| revisions | 40 | 11 | 11 | 0 | 0.275 | 1.000 |
+| logs | 40 | 12 | 12 | 0 | 0.300 | 1.000 |
+| code *(not live)* | 40 | 13 | 13 | 0 | 0.325 | 1.000 |
+| threads *(not live)* | 40 | 12 | 12 | 0 | 0.300 | 1.000 |
+
+**Zero wrong reuses on all ten datasets.**
+
+Threshold sweep (`policy_sweep.csv`), shown as reused / wrong:
+
+| Dataset | Variant | @0.6 | @0.9 | @1.0 | Lowest threshold with 0 wrong |
+|---|---|---:|---:|---:|---:|
+| tickets | similarity-only | 16/3 | 7/0 | 7/0 | 0.80 |
+| tickets | validator + sim | 13/0 | 7/0 | 7/0 | 0.55 |
+| bugs | similarity-only | 18/5 | 6/0 | 6/0 | 0.90 |
+| bugs | validator + sim | 13/0 | 6/0 | 6/0 | 0.25 |
+| docs | similarity-only | 23/9 | 12/3 | 6/0 | 0.95 |
+| docs | final | 19/0 | 19/0 | 19/0 | any |
+| citations | similarity-only | 33/13 | 17/5 | 12/0 | 0.95 |
+| citations | final | 24/0 | 24/0 | 24/0 | any |
+| hosts | similarity-only | 18/8 | 8/2 | 6/0 | 0.95 |
+| logs | similarity-only | 17/9 | 6/1 | 5/0 | 0.95 |
+
+Three findings:
+
+- **Similarity alone is unsafe.** It reuses wrongly on every dataset at thresholds of 0.6 and below, and on docs and citations still at 0.9.
+- **The validator removes the hard negatives.** Tickets reaches 0 wrong at 0.55 instead of 0.80; bugs at 0.25 instead of 0.90.
+- **A sufficient key recovers paraphrases.** On docs, raw text with the validator reuses 6 at 1.0, while the final rule reuses 19 with 0 wrong at every threshold. Citations goes from 12 to 24 the same way. One threshold does not fit every dataset.
+
+**Hard-negative example (docs history).** `H-0b0507` and `H-339ee9` are both titled "INC-9175: Payroll Gateway incident report" and have exact Jaccard **0.899**. They differ in "is resolved" vs "is ongoing", and their categories are `incident-resolved` and `incident-open`. Similarity-only would reuse across them at any threshold up to 0.85. Our keys are `('INC-9175','resolved')` and `('INC-9175','open')`, so the candidate is rejected as `key-mismatch`.
+
+## 5.2 Content-level reuse
+
+`eval_offline content` reads every scenario's files once, in sorted order, through Spartacus's real `read_file`, with a fresh `ContentReuser` per scenario. From `content_summary.csv` (defaults 0.5 / 0.7 / 12):
+
+| Dataset | Files | Folded | Chars in | Chars out | Saving | ms/output |
+|---|---:|---:|---:|---:|---:|---:|
+| hosts | 175 | 151 | 439,877 | 193,285 | **56.1 %** | 6.1 |
+| configs | 212 | 164 | 459,692 | 191,536 | **58.3 %** | 6.2 |
+| revisions | 198 | 171 | 434,247 | 217,372 | **49.9 %** | 6.3 |
+| logs *(control)* | 181 | 0 | 1,375,218 | 1,375,218 | **0.0 %** | 3.7 |
+| code *(not live)* | 283 | 139 | 759,713 | 257,388 | 66.1 % | 5.5 |
+| threads *(not live)* | 710 | 0 | 681,171 | 681,171 | 0.0 % | 2.5 |
+
+Hosts, configs and revisions are snapshots, environments and versions of one document, so most lines are byte-identical. In logs, masked shingles match but the exact diff finds that almost every line differs (timestamps, request ids). Every fold would exceed `max_ratio`, so the originals are sent: the intended safe decline. All folds round-trip.
+
+Sweep (`content_sweep.csv`): `sim_threshold` from 0.3 to 0.7 makes no difference on hosts or configs. At 0.9, configs drops to 36.5 % and code to 8.7 %. Revisions is best at `max_ratio` 0.5 (53.6 %). Logs stays at 0.0 % in all 12 settings.
+
+# 6. Smoke test (live, 3 tasks)
+
+`tests/test_live_smoke.py` ran `--limit 3` on tickets and hosts in all four configs (`results/smoke/`, 24 lines, 0 errors). This is a wiring check, not a measurement.
+
+| Config | Dataset | Passed | Reused | Requests | Tool calls | Input tokens | Wall s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| baseline | tickets | 3/3 | 0 | 30 | 27 | 195,021 | 67.4 |
+| baseline | hosts | 3/3 | 0 | 30 | 27 | 117,338 | 55.1 |
+| task | tickets | 3/3 | 0 | 26 | 23 | 231,053 | 117.3 |
+| task | hosts | 3/3 | 1 | 24 | 22 | 135,326 | 146.5 |
+| content | tickets | 3/3 | 0 | 41 | 38 | 609,673 | 201.4 |
+| content | hosts | 3/3 | 0 | 28 | 26 | 181,496 | 97.1 |
+| both | tickets | 2/3 | 0 | 27 | 24 | 93,685 | 86.9 |
+| both | hosts | 3/3 | 1 | 19 | 17 | 92,651 | 27.2 |
+
+- Hosts `T-25de18` (seq 3) was answered from `H-8d4acb` at similarity 1.0 in `task` and `both` and passed, with no agent run.
+- Content made **0 folds** in these early tasks (chars in = chars out). The differences between configs, such as content/tickets at 609,673 vs baseline at 195,021 input tokens, come from run-to-run variation at temperature 0.4, not from folding.
+- The only failure (`both`/tickets `T-53f313`) was an agent run, not a reuse.
+- Overhead per three-task stream was at most 0.028 s of policy time and 0.20 s of content time.
+- Baseline mean per task: 10 requests, 9 tool calls, 52.1k input tokens, 20.4 s.
+
+# 7. Live results (full runs)
+
+*Pending: summary table from `results/summary.csv` (per dataset and config: tasks, accuracy, reuse rate, wrong reuses, mean model requests, tool calls, input tokens, wall time, policy and content overhead, and change vs baseline), a headline paragraph, and the five figures from `assignment2/analyze.py`:*
+
+1. *`results/figures/efficiency_vs_correctness.png`*
+2. *`results/figures/threshold_impact.png`*
+3. *`results/figures/across_datasets.png`*
+4. *`results/figures/overhead_vs_savings.png`*
+5. *`results/figures/content_savings.png`*
+
+# 8. The six questions
+
+**Q1. When is task reuse beneficial?** When the dataset's validation rule can be written from structured fields, so a match can be checked rather than guessed. Offline, the key-sufficient datasets reuse 27.5–34.3 % with 0 wrong; tickets, where the cue is in free text, reuses 18.6 %. A reuse removes the agent run entirely (hosts `T-25de18` used 0 requests in task/both). *Pending: live reuse rate and requests/tokens/time saved per reused task.*
+
+**Q2. Is high similarity sufficient?** No. See INC-9175 in section 5.1 (Jaccard 0.899, resolved vs open), which the status-class key rejects. Similarity-only still makes 3 wrong docs reuses and 5 wrong citations reuses at 0.9. *Pending: live wrong-reuse count per dataset.*
+
+**Q3. How does the threshold matter?** Lower thresholds find more duplicates but let hard negatives through. Tickets with the validator reuses 20 with 7 wrong at 0.50, and 13 with 0 wrong at 0.55. No single threshold works everywhere: tickets about 0.6, bugs about 0.3, and key-sufficient datasets 1.0 on the key rendering.
+
+**Q4. When is content reuse effective?** On hosts (56.1 %), configs (58.3 %) and revisions (49.9 %), whose files are near-copies line by line. On logs it saves 0.0 %: masked text matches, but every exact line differs, so the savings rule sends the originals. *Pending: live content saving and token change vs baseline.*
+
+**Q5. Which optimization is more valuable?** *Pending live results: compare task, content and both on accuracy, token saving, tool calls and wall time.*
+
+**Q6. Limitations and one improvement.** See section 9.
+
+# 9. Limitations and one improvement
+
+- **Lexical similarity does not equal task equivalence.** Paraphrased duplicates sit at 0.10–0.39 and hard negatives at 0.41–0.95 (manifests). Hand-written validators fix this but must be written for each dataset. Unknown datasets fall back to a generic rule (threshold 0.9).
+- **Tickets paraphrases are not reused.** The cue is in free text, so we keep 0.611 on raw text and accept lower recall.
+- **Offline reuse is a lower bound.** Duplicates of earlier incoming tasks are only found live.
+- **Content savings are per output, not per context,** and depend on the agent re-reading similar files. The smoke run made 0 folds.
+- **Not bit-reproducible** (temperature 0.4). With three tasks per stream, input tokens varied about 3x between configurations with no reuse.
+- **Overhead** is 2.5–6.3 ms per output offline. It only matters when nothing is reused, as on logs. *Pending: measured overhead vs savings.*
+- **Improvement:** learn the validator. Extract key fields with a cheap structured-extraction pass and calibrate the per-dataset threshold automatically from history twins with the same guard. This extends safe reuse to new datasets and free-text cues.
+
+# 10. Reproducing
+
+All commands run from the repository root.
+
+1. Install (Python 3.13, uv): `uv sync`
+2. API key: put `GEMINI_API_KEY=<your key>` in `~/.config/spartacus/env` and `chmod 600` it (or export it). Never commit it.
+3. Checks: `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest -m "not live"`
+4. Offline evaluation (no API calls, deterministic):
+   `uv run python -m assignment2.eval_offline policy` and `uv run python -m assignment2.eval_offline content`
+5. Live runs, the eight datasets above by default:
+   `uv run python -u -m assignment2.run_experiments --config baseline --workers 2 --min-interval 4`,
+   then the same with `--config task`, `--config content` and `--config both`. Results go to `results/raw/<config>/<dataset>.jsonl`; workdirs and transcripts to `runs/`.
+6. Resume: re-run the same command. Finished tasks are skipped; error and truncated lines rerun. Exit code 75 means the quota is exhausted and the runner prints the resume command. Do not delete `runs/` mid-run: the task index is rebuilt from it.
+7. Analysis: `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/`.
+8. This PDF: `pandoc report/REPORT.md -o report/REPORT.pdf --pdf-engine=xelatex --resource-path=report`
+
+*Pending: confirm the task/content/both commands match the flags actually used.*

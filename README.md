@@ -154,3 +154,27 @@ Submit:
 - **A short report:** Describe your implementation, identify the 8 datasets evaluated, provide experimental results and plots, answer the six discussion questions, and include the exact commands to reproduce your experiments.
 
 Good luck!
+
+---
+
+## Reproducing our results
+
+All commands run from the repository root. The report is `report/REPORT.pdf` (source `report/REPORT.md`).
+
+1. **Install** (Python 3.13, [uv](https://docs.astral.sh/uv/)): `uv sync`
+2. **API key:** put `GEMINI_API_KEY=<your key>` in `~/.config/spartacus/env` and run `chmod 600 ~/.config/spartacus/env` (or export the variable). Never commit it.
+3. **Checks:** `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest -m "not live"`
+4. **Offline evaluation** (no API calls, deterministic):
+   - `uv run python -m assignment2.eval_offline policy`: task reuse graded with `verify.py`, written to `results/offline/policy_*.csv`
+   - `uv run python -m assignment2.eval_offline content`: content folding savings, written to `results/offline/content_*.csv`
+5. **Live runs** (the eight reported datasets by default):
+   ```bash
+   uv run python -u -m assignment2.run_experiments --config baseline --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config task     --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config content  --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config both     --workers 2 --min-interval 4
+   ```
+   Results go to `results/raw/<config>/<dataset>.jsonl`. Workdirs and transcripts go to `runs/`.
+6. **Resume:** re-run the same command. Finished tasks are skipped, and error or truncated lines are rerun. Exit code 75 means the API quota is exhausted; wait, then re-run. Do not delete `runs/` mid-run, because the task index is rebuilt from it. Run only one writer per config at a time.
+7. **Analysis:** `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/*.png`.
+8. **Report PDF:** `pandoc report/REPORT.md -o report/REPORT.pdf --pdf-engine=xelatex --resource-path=report`
