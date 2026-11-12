@@ -21,6 +21,13 @@ Free-tier quotas: `--request-interval` spaces every model request (not just task
 `--max-requests` stops cleanly with exit code 76 before a task could cross the budget. Time
 spent waiting for the pacer is recorded as `throttle_s` and excluded from `wall_s`.
 
+`--miss-from` (task <- baseline, both <- content) saves requests: on a miss the reuse config
+runs exactly the agent of its source config, so it takes the source's measured record for the
+same task (counters, `wall_s`, `passed`, and the answer, which feeds the index) instead of
+sampling the model again; `miss_from` names the source and `wall_s` adds this config's lookup
+time. With no usable source record (none yet, an error, or a pass without its saved answer)
+the agent runs as usual. Passed answers of every config are saved under `<out>/answers/`.
+
     python -m assignment2.run_experiments --config both --datasets tickets,hosts --limit 3
 """
 
@@ -56,13 +63,17 @@ RUNS_DIR = ROOT / "runs"
 FIELDS = (
     "dataset", "config", "tid", "seq", "passed", "reused", "reuse_source", "similarity",
     "model_requests", "tool_calls", "input_tokens", "output_tokens", "wall_s", "policy_s",
-    "content_s", "content_chars_in", "content_chars_out", "folds", "throttle_s", "error",
+    "content_s", "content_chars_in", "content_chars_out", "folds", "throttle_s", "miss_from",
+    "error",
 )  # fmt: skip
 RATE_LIMIT_MARKERS = ("HTTP 429", "RESOURCE_EXHAUSTED", "quota")
 BACKOFF_START, BACKOFF_CAP = 60.0, 900.0
 MAX_RATE_LIMITED = 6
 EXIT_RATE_LIMITED = 75
 EXIT_BUDGET = 76
+MISS_SOURCES = {"task": "baseline", "both": "content"}  # same agent on a miss
+BORROWED = ("passed", "model_requests", "tool_calls", "input_tokens", "output_tokens")
+BORROWED += ("content_s", "content_chars_in", "content_chars_out", "folds")
 BUDGET_RESERVE = 20  # requests kept free when deciding whether one more task fits
 _SECRET = re.compile(r"(key=)[^&\s]+|AIza[0-9A-Za-z_\-]{20,}")
 
@@ -150,6 +161,7 @@ class Settings:
     runs: Path = RUNS_DIR
     limit: int | None = None
     max_turns: int = 40
+    miss_from: str | None = None
     argv: list[str] = field(default_factory=list)
 
 
@@ -199,10 +211,32 @@ def read_answer_file(path: Path) -> dict | None:
     return answer if isinstance(answer, dict) else None
 
 
-def answer_copy(settings: "Settings", dataset: str, tid: str) -> Path:
+def answer_copy(settings: "Settings", dataset: str, tid: str, config: str | None = None) -> Path:
     """Committed copy of a verified answer, so the reuse index survives a fresh checkout
     (cloud runs lose the gitignored `runs/` workdirs between days)."""
-    return settings.out / "answers" / settings.config / dataset / f"{tid}.json"
+    return settings.out / "answers" / (config or settings.config) / dataset / f"{tid}.json"
+
+
+class MissSource:
+    """Measured records of the config a reuse config equals on a miss (`--miss-from`)."""
+
+    def __init__(self, settings: "Settings", dataset: str) -> None:
+        self.config = settings.miss_from or ""
+        path = settings.out / self.config / f"{dataset}.jsonl"
+        lines = path.read_text().splitlines() if path.exists() else []
+        records = [r for r in map(_parse, lines) if r is not None and not r.get("error")]
+        self.records = {r["tid"]: r for r in records}
+        self.settings, self.dataset = settings, dataset
+
+    def get(self, tid: str) -> tuple[dict, dict | None] | None:
+        """(record, answer) to reuse for this miss, or None when the agent must run."""
+        record = self.records.get(tid)
+        if record is None:
+            return None
+        if not record.get("passed"):
+            return record, None  # a failure feeds nothing into the index
+        answer = read_answer_file(answer_copy(self.settings, self.dataset, tid, self.config))
+        return (record, answer) if answer is not None else None
 
 
 def _grade(grader: Grader, dataset: str, tid: str, answer: dict | None) -> bool:
@@ -272,6 +306,7 @@ def run_task(
     reuse_policy: ReusePolicy | None,
     grader: Grader,
     pacer: Pacer,
+    miss_source: MissSource | None = None,
 ) -> dict:
     """One attempt at one task. Raises `RateLimited` (nothing written but the workdir)."""
     base = settings.runs / settings.config / dataset
@@ -285,9 +320,16 @@ def run_task(
         decision = reuse_policy.lookup(task)
         record["policy_s"] = time.perf_counter() - start
         record["similarity"] = round(decision.similarity, 4)
+    borrowed = None
     if decision is not None and decision.reuse and decision.answer is not None:
         (workdir / "answer.json").write_text(json.dumps(decision.answer, indent=2) + "\n")
         record.update(reused=True, reuse_source=decision.source_id)
+    elif miss_source is not None and (borrowed := miss_source.get(task["tid"])) is not None:
+        source, source_answer = borrowed
+        if source_answer is not None:
+            (workdir / "answer.json").write_text(json.dumps(source_answer, indent=2) + "\n")
+        record.update({name: source.get(name, record[name]) for name in BORROWED})
+        record["miss_from"] = miss_source.config
     else:
         try:
             run_agent(workdir, settings, record, transcript, pacer)
@@ -297,7 +339,10 @@ def run_task(
     record["wall_s"] = time.perf_counter() - start - record["throttle_s"]  # grading excluded
     record["throttle_s"] = round(record["throttle_s"], 4)
     answer = read_answer(workdir)
-    record["passed"] = _grade(grader, dataset, task["tid"], answer)
+    if borrowed is None:
+        record["passed"] = _grade(grader, dataset, task["tid"], answer)
+    else:
+        record["wall_s"] += float(borrowed[0].get("wall_s") or 0.0)  # the agent's measured time
     if reuse_policy is not None and record["passed"] and answer is not None:
         t0 = time.perf_counter()
         reuse_policy.add_verified(task, answer)
@@ -342,6 +387,7 @@ def run_stream(dataset: str, settings: Settings, gate: Gate, pacer: Pacer) -> No
     tasks = task_files(dataset)[: settings.limit]
     done, grader = load_done(out), Grader()
     reuse_policy = None
+    miss_source = MissSource(settings, dataset) if settings.miss_from else None
     if settings.config in ("task", "both"):
         reuse_policy = ReusePolicy(dataset, load_history(dataset))
         for task, _file in tasks:  # rebuild the index from earlier verified answers
@@ -366,7 +412,9 @@ def run_stream(dataset: str, settings: Settings, gate: Gate, pacer: Pacer) -> No
             attempt += 1
             gate.wait()
             try:
-                record = run_task(dataset, task, task_file, settings, reuse_policy, grader, pacer)
+                record = run_task(
+                    dataset, task, task_file, settings, reuse_policy, grader, pacer, miss_source
+                )
                 break
             except RateLimited as error:
                 print(f"[{settings.config}/{dataset}] {task['tid']} {_redact(str(error))[:300]}")
@@ -376,8 +424,8 @@ def run_stream(dataset: str, settings: Settings, gate: Gate, pacer: Pacer) -> No
                 delay = min(BACKOFF_START * 2 ** (attempt - 1), BACKOFF_CAP)
                 print(f"[{settings.config}/{dataset}] {task['tid']} rate-limited, wait {delay}s")
                 gate.pause(delay)
-        if reuse_policy is not None and record["passed"]:
-            answer = read_answer(settings.runs / settings.config / dataset / task["tid"])
+        answer = read_answer(settings.runs / settings.config / dataset / task["tid"])
+        if record["passed"] and answer is not None:  # every config: a later --miss-from needs it
             copy = answer_copy(settings, dataset, task["tid"])
             copy.parent.mkdir(parents=True, exist_ok=True)
             copy.write_text(json.dumps(answer, indent=2) + "\n")
@@ -442,10 +490,17 @@ def main(argv: list[str] | None = None) -> int:
         "--request-interval", type=float, default=0.0, help="seconds between model requests"
     )
     parser.add_argument("--max-requests", type=int, default=None, help="stop before this many")
+    parser.add_argument(
+        "--miss-from", choices=sorted(set(MISS_SOURCES.values())), default=None,
+        help="on a miss, take this config's measured run of the same task (task<-baseline, "
+        "both<-content) instead of calling the model again",
+    )  # fmt: skip
     args = parser.parse_args(argv)
+    if args.miss_from and MISS_SOURCES.get(args.config) != args.miss_from:
+        parser.error(f"--miss-from {args.miss_from} does not match --config {args.config}")
     settings = Settings(
         config=args.config, model=args.model, out=args.out, runs=args.runs,
-        limit=args.limit, max_turns=args.max_turns, argv=argv,
+        limit=args.limit, max_turns=args.max_turns, miss_from=args.miss_from, argv=argv,
     )  # fmt: skip
     pacer = Pacer(args.request_interval, args.max_requests)
     return run(args.datasets, settings, args.workers, args.min_interval, pacer)

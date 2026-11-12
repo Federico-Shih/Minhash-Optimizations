@@ -268,3 +268,64 @@ def test_resume_replays_answers_without_workdirs(
     monkeypatch.setattr(ReusePolicy, "add_verified", recording)
     assert _run(tmp_path, "task", "hosts", 4) == 0
     assert indexed[0] == _first_tids("hosts", 3)[2]
+
+
+def _miss_from(tmp: Path, config: str, source: str, datasets: str, limit: int) -> int:
+    argv = ["--config", config, "--datasets", datasets, "--limit", str(limit)]
+    argv += ["--miss-from", source, "--out", str(tmp / "out"), "--runs", str(tmp / "runs")]
+    return rx.main([*argv, "--workers", "1"])
+
+
+def test_miss_from_reuses_source_runs_without_model_calls(tmp_path: Path, fake: FakeModel) -> None:
+    assert _run(tmp_path, "baseline", "hosts", 3) == 0
+    calls = fake.calls
+    assert _miss_from(tmp_path, "task", "baseline", "hosts", 3) == 0
+    assert fake.calls == calls  # two misses borrowed, the duplicate reused
+    base, task = _lines(tmp_path, "baseline", "hosts"), _lines(tmp_path, "task", "hosts")
+    assert tuple(task[0]) == rx.FIELDS
+    assert [r["reused"] for r in task] == [False, False, True]
+    for mine, theirs in zip(task[:2], base[:2], strict=True):
+        assert mine["miss_from"] == "baseline" and mine["config"] == "task"
+        for name in rx.BORROWED:
+            assert mine[name] == theirs[name]
+        assert mine["wall_s"] >= theirs["wall_s"]
+    assert task[2]["miss_from"] is None and task[2]["model_requests"] == 0
+
+
+def test_miss_from_feeds_borrowed_pass_into_index(
+    tmp_path: Path, fake: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tid = _first_tids("tickets", 1)[0]
+    task, _ = rx.task_files("tickets")[0]
+    source = rx._blank("tickets", "baseline", task) | {"passed": True, "model_requests": 9}
+    (tmp_path / "out" / "baseline").mkdir(parents=True)
+    (tmp_path / "out" / "baseline" / "tickets.jsonl").write_text(json.dumps(source) + "\n")
+    answer = {"answer": "saved"}
+    copy = tmp_path / "out" / "answers" / "baseline" / "tickets" / f"{tid}.json"
+    copy.parent.mkdir(parents=True)
+    copy.write_text(json.dumps(answer))
+    indexed: list[dict] = []
+    monkeypatch.setattr(ReusePolicy, "add_verified", lambda self, t, a: indexed.append(a))
+    assert _miss_from(tmp_path, "task", "baseline", "tickets", 1) == 0
+    assert fake.calls == 0 and indexed == [answer]
+    [line] = _lines(tmp_path, "task", "tickets")
+    assert line["passed"] is True and line["model_requests"] == 9
+    saved = tmp_path / "out" / "answers" / "task" / "tickets" / f"{tid}.json"
+    assert json.loads(saved.read_text()) == answer
+
+
+def test_miss_from_runs_agent_when_pass_has_no_saved_answer(
+    tmp_path: Path, fake: FakeModel
+) -> None:
+    task, _ = rx.task_files("tickets")[0]
+    source = rx._blank("tickets", "baseline", task) | {"passed": True}
+    (tmp_path / "out" / "baseline").mkdir(parents=True)
+    (tmp_path / "out" / "baseline" / "tickets.jsonl").write_text(json.dumps(source) + "\n")
+    assert _miss_from(tmp_path, "task", "baseline", "tickets", 1) == 0
+    [line] = _lines(tmp_path, "task", "tickets")
+    assert fake.calls > 0 and line["miss_from"] is None and line["model_requests"] > 0
+
+
+def test_miss_from_must_match_config(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        _miss_from(tmp_path, "task", "content", "hosts", 1)
