@@ -63,3 +63,45 @@ Stopped after 6 rate-limited attempts. Resume with:
 /home/user/Minhash-Optimizations-private/.venv/bin/python3 -m assignment2.run_experiments --config baseline --datasets tickets,bugs,docs,citations,hosts,configs,revisions,logs --limit 15
 2026-11-11 23:47 stopped (75), 10 requests
 2026-11-11 23:47:31 exit 75
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+2026-11-12 08:12 start, budget 450
+stage baseline limit=15 (0 requests so far)
+[baseline/bugs] T-986f57 seq=4 passed=True reused=False error=None
+[baseline/tickets] T-1cb53c seq=9 passed=True reused=False error=None
+[baseline/bugs] T-67e674 seq=5 passed=True reused=False error=None
+[baseline/tickets] T-a4f2cd seq=10 passed=True reused=False error=None
+[baseline/tickets] T-17ccf4 seq=11 passed=True reused=False error=None
+[baseline/bugs] T-e5023d seq=6 passed=False reused=False error=None
+[baseline/tickets] T-879895 seq=12 passed=True reused=False error=None
+[baseline/bugs] T-7fbf8b seq=7 passed=True reused=False error=None
+[baseline/tickets] T-e65487 seq=13 passed=True reused=False error=None
+[baseline/bugs] T-63ed36 seq=8 passed=True reused=False error=None
+[baseline/tickets] T-552742 seq=14 passed=False reused=False error=None
+[baseline/bugs] T-344f1a seq=9 passed=True reused=False error=None
+[baseline/tickets] T-dd28f0 seq=15 passed=True reused=False error=None
+[baseline/bugs] T-8a9bff seq=10 passed=True reused=False error=None
+[baseline/docs] T-bec0fe seq=1 passed=True reused=False error=None
+[baseline/bugs] T-045598 seq=11 passed=True reused=False error=None
+[baseline/bugs] T-517a13 seq=12 passed=False reused=False error=None
+[baseline/docs] T-8a000c seq=2 passed=False reused=False error=None
+[baseline/bugs] T-ac643b seq=13 passed=True reused=False error=None
+[baseline/docs] T-a24d3d seq=3 passed=True reused=False error=None
+[baseline/bugs] T-32bd31 seq=14 passed=True reused=False error=None
+[baseline/bugs] T-96a367 seq=15 passed=False reused=False error=None
+[baseline/docs] T-daca19 seq=4 passed=True reused=False error=None
+[baseline/docs] T-9f7d7c seq=5 passed=True reused=False error=None
+[baseline/citations] T-6aebce seq=1 passed=True reused=False error=None
+[baseline/docs] T-762104 seq=6 passed=False reused=False error=ConnectionResetError: [Errno 104] Connection reset by peer
+[baseline/citations] T-aeee29 seq=2 passed=True reused=False error=None
+[baseline/docs] T-fff8e2 seq=7 passed=True reused=False error=None
+[baseline/docs] T-71db26 seq=8 passed=True reused=False error=None
+[baseline/citations] T-3f588b seq=3 passed=False reused=False error=None
+[baseline/docs] T-a1eccd seq=9 passed=False reused=False error=None
+[baseline/citations] T-52023e seq=4 passed=True reused=False error=None
+[baseline/docs] T-46d840 seq=10 passed=True reused=False error=None
+[baseline/citations] T-4620e4 seq=5 passed=True reused=False error=None
+[baseline/docs] T-56b268 seq=11 passed=True reused=False error=None
+[baseline/citations] T-f4c39f seq=6 passed=True reused=False error=None
+Request budget reached (450 of 450); re-run to resume.
+2026-11-12 09:05 stopped (76), 450 requests
+2026-11-12 09:05:14 exit 76
