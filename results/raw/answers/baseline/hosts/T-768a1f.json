@@ -1,0 +1,4 @@
+{
+  "host": "cache-08",
+  "parameter": "vm.dirty_ratio"
+}
