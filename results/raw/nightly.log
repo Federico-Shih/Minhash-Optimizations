@@ -190,3 +190,151 @@ stage baseline limit=15 (0 requests so far)
 Request budget reached (443 of 450); re-run to resume.
 2026-11-14 09:02 stopped (76), 443 requests
 2026-11-14 09:02:45 exit 76
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+2026-11-15 08:10 start, budget 450
+stage baseline limit=15 (0 requests so far)
+[baseline/logs] T-b21067 seq=15 passed=True reused=False error=None
+stage task limit=15 (22 requests so far)
+[task/tickets] T-c24ed9 seq=1 passed=False reused=False error=None
+[task/bugs] T-77ebd3 seq=1 passed=True reused=False error=None
+[task/tickets] T-a1baca seq=2 passed=True reused=False error=None
+[task/bugs] T-90de5f seq=2 passed=True reused=False error=None
+[task/tickets] T-53f313 seq=3 passed=False reused=False error=None
+[task/tickets] T-f7c48c seq=4 passed=True reused=False error=None
+[task/bugs] T-8d0531 seq=3 passed=True reused=False error=None
+[task/tickets] T-295009 seq=5 passed=True reused=False error=None
+[task/tickets] T-27a7f4 seq=6 passed=False reused=False error=None
+[task/tickets] T-4d016b seq=7 passed=False reused=False error=None
+[task/tickets] T-c4a890 seq=8 passed=True reused=False error=None
+[task/tickets] T-1cb53c seq=9 passed=True reused=False error=None
+[task/bugs] T-986f57 seq=4 passed=True reused=False error=None
+[task/bugs] T-67e674 seq=5 passed=True reused=False error=None
+[task/bugs] T-e5023d seq=6 passed=False reused=False error=None
+[task/tickets] T-a4f2cd seq=10 passed=True reused=False error=None
+[task/tickets] T-17ccf4 seq=11 passed=True reused=True error=None
+[task/bugs] T-7fbf8b seq=7 passed=True reused=False error=None
+[task/bugs] T-63ed36 seq=8 passed=True reused=True error=None
+[task/tickets] T-879895 seq=12 passed=True reused=False error=None
+[task/tickets] T-e65487 seq=13 passed=False reused=False error=None
+[task/tickets] T-552742 seq=14 passed=True reused=True error=None
+[task/bugs] T-344f1a seq=9 passed=True reused=False error=None
+[task/bugs] T-8a9bff seq=10 passed=True reused=True error=None
+[task/bugs] T-045598 seq=11 passed=True reused=True error=None
+[task/bugs] T-517a13 seq=12 passed=False reused=False error=None
+[task/tickets] T-dd28f0 seq=15 passed=True reused=False error=None
+[task/docs] T-bec0fe seq=1 passed=True reused=False error=None
+[task/docs] T-8a000c seq=2 passed=False reused=False error=None
+[task/docs] T-a24d3d seq=3 passed=True reused=True error=None
+[task/docs] T-daca19 seq=4 passed=True reused=False error=None
+[task/docs] T-9f7d7c seq=5 passed=True reused=False error=None
+[task/docs] T-762104 seq=6 passed=True reused=False error=None
+[task/bugs] T-ac643b seq=13 passed=False reused=False error=None
+[task/bugs] T-32bd31 seq=14 passed=True reused=True error=None
+[task/bugs] T-96a367 seq=15 passed=False reused=False error=None
+[task/citations] T-6aebce seq=1 passed=True reused=True error=None
+[task/docs] T-fff8e2 seq=7 passed=True reused=False error=None
+[task/docs] T-71db26 seq=8 passed=True reused=True error=None
+[task/docs] T-a1eccd seq=9 passed=True reused=True error=None
+[task/citations] T-aeee29 seq=2 passed=True reused=False error=None
+[task/citations] T-3f588b seq=3 passed=False reused=False error=None
+[task/docs] T-46d840 seq=10 passed=True reused=False error=None
+[task/citations] T-52023e HTTP 429 from generativelanguage.googleapis.com: {
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head
+[task/citations] T-52023e rate-limited, wait 60.0s
+[task/docs] T-56b268 seq=11 passed=True reused=False error=None
+[task/docs] T-fc0f1b seq=12 passed=True reused=True error=None
+[task/docs] T-37e1c7 seq=13 passed=True reused=True error=None
+[task/docs] T-c9042c seq=14 passed=True reused=True error=None
+[task/docs] T-8b27ff seq=15 passed=True reused=True error=None
+[task/hosts] T-f79c5b seq=1 passed=True reused=False error=None
+[task/hosts] T-cfd279 seq=2 passed=True reused=False error=None
+[task/hosts] T-25de18 seq=3 passed=True reused=True error=None
+[task/hosts] T-9ad237 seq=4 passed=True reused=False error=None
+[task/hosts] T-bae5fa seq=5 passed=True reused=False error=None
+[task/hosts] T-5376d5 seq=6 passed=True reused=True error=None
+[task/hosts] T-60abc6 seq=7 passed=True reused=False error=None
+[task/hosts] T-d92c2b seq=8 passed=True reused=True error=None
+[task/hosts] T-45d76f seq=9 passed=True reused=False error=None
+[task/hosts] T-c19bf7 seq=10 passed=True reused=True error=None
+[task/hosts] T-717bc2 seq=11 passed=True reused=False error=None
+[task/hosts] T-d97997 seq=12 passed=True reused=False error=None
+[task/hosts] T-0e0f58 seq=13 passed=True reused=True error=None
+[task/hosts] T-c551ee seq=14 passed=True reused=True error=None
+[task/hosts] T-768a1f seq=15 passed=True reused=False error=None
+[task/configs] T-b06652 seq=1 passed=True reused=True error=None
+[task/configs] T-1344eb seq=2 passed=True reused=False error=None
+[task/configs] T-025f77 seq=3 passed=True reused=True error=None
+[task/configs] T-4885f6 seq=4 passed=True reused=True error=None
+[task/configs] T-c78125 seq=5 passed=True reused=True error=None
+[task/configs] T-d5fe01 seq=6 passed=True reused=False error=None
+[task/configs] T-602bce seq=7 passed=True reused=False error=None
+[task/configs] T-7032ce seq=8 passed=True reused=True error=None
+[task/configs] T-807878 seq=9 passed=True reused=False error=None
+[task/configs] T-f8c0a6 seq=10 passed=True reused=True error=None
+[task/configs] T-d4ea63 seq=11 passed=True reused=False error=None
+[task/configs] T-bcf9d7 seq=12 passed=True reused=True error=None
+[task/configs] T-465e19 seq=13 passed=True reused=False error=None
+[task/configs] T-60d48f seq=14 passed=True reused=True error=None
+[task/configs] T-e05098 seq=15 passed=True reused=False error=None
+[task/revisions] T-73df3b seq=1 passed=True reused=False error=None
+[task/revisions] T-eeb8ed seq=2 passed=True reused=True error=None
+[task/revisions] T-5e8199 seq=3 passed=False reused=False error=None
+[task/revisions] T-e44ab3 seq=4 passed=True reused=False error=None
+[task/revisions] T-64658e seq=5 passed=True reused=False error=None
+[task/revisions] T-b50c5b seq=6 passed=True reused=False error=None
+[task/revisions] T-047a09 seq=7 passed=True reused=False error=None
+[task/revisions] T-2e1d53 seq=8 passed=True reused=False error=None
+[task/revisions] T-f76e99 seq=9 passed=True reused=True error=None
+[task/revisions] T-08fb24 seq=10 passed=True reused=False error=None
+[task/revisions] T-7fa883 seq=11 passed=True reused=True error=None
+[task/revisions] T-186165 seq=12 passed=True reused=False error=None
+[task/revisions] T-0fd77c seq=13 passed=True reused=False error=None
+[task/revisions] T-1e7db0 seq=14 passed=True reused=False error=None
+[task/revisions] T-0f2880 seq=15 passed=True reused=False error=None
+[task/logs] T-539792 seq=1 passed=True reused=False error=None
+[task/logs] T-28a408 seq=2 passed=True reused=True error=None
+[task/logs] T-79218e seq=3 passed=True reused=False error=None
+[task/logs] T-7504a1 seq=4 passed=True reused=False error=None
+[task/logs] T-4f107c seq=5 passed=True reused=True error=None
+[task/logs] T-d73a4e seq=6 passed=True reused=True error=None
+[task/logs] T-4b65ff seq=7 passed=True reused=True error=None
+[task/logs] T-38f875 seq=8 passed=True reused=True error=None
+[task/logs] T-dfe263 seq=9 passed=True reused=False error=None
+[task/logs] T-93f911 seq=10 passed=True reused=True error=None
+[task/logs] T-8fe132 seq=11 passed=True reused=True error=None
+[task/logs] T-9fd6a0 seq=12 passed=True reused=True error=None
+[task/logs] T-91ff14 seq=13 passed=True reused=False error=None
+[task/logs] T-a96f81 seq=14 passed=True reused=False error=None
+[task/logs] T-b21067 seq=15 passed=True reused=False error=None
+[task/citations] T-52023e seq=4 passed=False reused=False error=None
+[task/citations] T-4620e4 seq=5 passed=True reused=True error=None
+[task/citations] T-f4c39f seq=6 passed=True reused=False error=None
+[task/citations] T-717be4 seq=7 passed=True reused=True error=None
+[task/citations] T-6e2719 seq=8 passed=True reused=True error=None
+[task/citations] T-d42368 seq=9 passed=True reused=False error=None
+[task/citations] T-ef3d05 seq=10 passed=True reused=True error=None
+[task/citations] T-dafefc seq=11 passed=True reused=True error=None
+[task/citations] T-27c8ee seq=12 passed=False reused=False error=None
+[task/citations] T-1cdd71 seq=13 passed=True reused=False error=None
+[task/citations] T-1b5ab9 seq=14 passed=False reused=False error=None
+[task/citations] T-68ba45 seq=15 passed=True reused=False error=None
+stage content limit=15 (297 requests so far)
+[content/hosts] T-f79c5b seq=1 passed=True reused=False error=None
+[content/configs] T-b06652 seq=1 passed=True reused=False error=None
+[content/hosts] T-cfd279 seq=2 passed=True reused=False error=None
+[content/configs] T-1344eb seq=2 passed=True reused=False error=None
+[content/hosts] T-25de18 seq=3 passed=True reused=False error=None
+[content/hosts] T-9ad237 seq=4 passed=True reused=False error=None
+[content/configs] T-025f77 seq=3 passed=True reused=False error=None
+[content/hosts] T-bae5fa seq=5 passed=True reused=False error=None
+[content/configs] T-4885f6 seq=4 passed=True reused=False error=None
+[content/hosts] T-5376d5 seq=6 passed=True reused=False error=None
+[content/hosts] T-60abc6 seq=7 passed=True reused=False error=None
+[content/configs] T-c78125 seq=5 passed=True reused=False error=None
+[content/hosts] T-d92c2b seq=8 passed=True reused=False error=None
+[content/configs] T-d5fe01 seq=6 passed=True reused=False error=None
+Request budget reached (449 of 450); re-run to resume.
+2026-11-15 09:03 stopped (76), 449 requests
+2026-11-15 09:03:54 exit 76
