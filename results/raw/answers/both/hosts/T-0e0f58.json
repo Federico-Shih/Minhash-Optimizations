@@ -1,0 +1,4 @@
+{
+  "host": "api-06",
+  "parameter": "kernel.pid_max"
+}
