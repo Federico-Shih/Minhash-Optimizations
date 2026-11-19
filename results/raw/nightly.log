@@ -535,3 +535,52 @@ stage baseline limit=30 (0 requests so far)
 Request budget reached (441 of 450); re-run to resume.
 2026-11-18 09:04 stopped (76), 441 requests
 2026-11-18 09:04:01 exit 76
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+2026-11-19 08:12 start, budget 450
+stage baseline limit=15 (0 requests so far)
+stage task limit=15 (0 requests so far)
+stage content limit=15 (0 requests so far)
+stage both limit=15 (0 requests so far)
+stage baseline limit=30 (0 requests so far)
+[baseline/hosts] T-f07ff3 seq=18 passed=True reused=False error=None
+[baseline/citations] T-f6e8d2 seq=21 passed=True reused=False error=None
+[baseline/hosts] T-aac3f1 seq=19 passed=True reused=False error=None
+[baseline/citations] T-5adb88 seq=27 passed=True reused=False error=None
+[baseline/citations] T-7d5a01 seq=28 passed=True reused=False error=None
+[baseline/hosts] T-36df4f seq=20 passed=True reused=False error=None
+[baseline/citations] T-7aecce seq=29 passed=True reused=False error=None
+[baseline/hosts] T-f3006c seq=21 passed=True reused=False error=None
+[baseline/citations] T-953edd seq=30 passed=False reused=False error=None
+[baseline/hosts] T-d76c8c seq=22 passed=True reused=False error=None
+[baseline/configs] T-beba7b seq=16 passed=True reused=False error=None
+[baseline/hosts] T-dda31a seq=23 passed=True reused=False error=None
+[baseline/configs] T-30cdd8 seq=17 passed=True reused=False error=None
+[baseline/hosts] T-5698b8 seq=24 passed=True reused=False error=None
+[baseline/hosts] T-46ddac seq=25 passed=True reused=False error=None
+[baseline/configs] T-719330 seq=18 passed=True reused=False error=None
+[baseline/hosts] T-c5639a seq=26 passed=True reused=False error=None
+[baseline/hosts] T-2eb3dc seq=27 passed=True reused=False error=None
+[baseline/configs] T-d4fd9f seq=19 passed=True reused=False error=None
+[baseline/hosts] T-fe80c0 seq=28 passed=True reused=False error=None
+[baseline/configs] T-d5fd9a seq=20 passed=True reused=False error=None
+[baseline/hosts] T-1b5f82 seq=29 passed=True reused=False error=None
+[baseline/configs] T-ae17b2 seq=21 passed=True reused=False error=None
+[baseline/hosts] T-ccb59d seq=30 passed=True reused=False error=None
+[baseline/configs] T-c90444 seq=22 passed=True reused=False error=None
+[baseline/configs] T-70e53b seq=23 passed=True reused=False error=None
+[baseline/revisions] T-78016b seq=16 passed=True reused=False error=None
+[baseline/configs] T-6953a1 seq=24 passed=True reused=False error=None
+[baseline/revisions] T-79a96b seq=17 passed=True reused=False error=None
+[baseline/configs] T-4e3a65 seq=25 passed=True reused=False error=None
+[baseline/revisions] T-6e6fa1 seq=18 passed=True reused=False error=None
+[baseline/configs] T-80df25 seq=26 passed=True reused=False error=None
+[baseline/configs] T-d88207 seq=27 passed=True reused=False error=None
+[baseline/revisions] T-1d2e91 seq=19 passed=True reused=False error=None
+[baseline/configs] T-59e09a seq=28 passed=True reused=False error=None
+[baseline/revisions] T-3c0fab seq=20 passed=True reused=False error=None
+[baseline/configs] T-ddcf28 seq=29 passed=True reused=False error=None
+[baseline/revisions] T-881d64 seq=21 passed=True reused=False error=None
+[baseline/configs] T-88915f seq=30 passed=True reused=False error=None
+Request budget reached (442 of 450); re-run to resume.
+2026-11-19 09:03 stopped (76), 442 requests
+2026-11-19 09:03:41 exit 76

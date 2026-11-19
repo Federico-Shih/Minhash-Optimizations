@@ -1,0 +1,4 @@
+{
+  "host": "batch-02",
+  "parameter": "net.core.somaxconn"
+}
