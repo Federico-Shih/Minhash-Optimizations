@@ -167,24 +167,28 @@ All commands run from the repository root. The report is `report/REPORT.pdf` (so
 4. **Offline evaluation** (no API calls, deterministic):
    - `uv run python -m assignment2.eval_offline policy`: task reuse graded with `verify.py`, written to `results/offline/policy_*.csv`
    - `uv run python -m assignment2.eval_offline content`: content folding savings, written to `results/offline/content_*.csv`
-5. **Live runs** (the eight reported datasets by default):
+5. **Live runs** (the eight reported datasets by default). With a paid key, the full set is the four commands below; add `--limit 30` for the subset we report. On a MinHash miss, `task` takes `baseline`'s measured run of that task (`--miss-from baseline`) and `both` takes `content`'s (`--miss-from content`), so run `baseline` and `content` first:
    ```bash
-   uv run python -u -m assignment2.run_experiments --config baseline --workers 2 --min-interval 4
-   uv run python -u -m assignment2.run_experiments --config task     --workers 2 --min-interval 4
-   uv run python -u -m assignment2.run_experiments --config content  --workers 2 --min-interval 4
-   uv run python -u -m assignment2.run_experiments --config both     --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config baseline --limit 30 --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config task     --limit 30 --workers 2 --min-interval 4 --miss-from baseline
+   uv run python -u -m assignment2.run_experiments --config content  --limit 30 --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config both     --limit 30 --workers 2 --min-interval 4 --miss-from content
    ```
-   Results go to `results/raw/<config>/<dataset>.jsonl`. Workdirs and transcripts go to `runs/`.
+   Pacing flags: `--min-interval` (seconds between task starts), `--request-interval` (seconds between model requests) and `--max-requests` (stop before this many; exit 76). Results go to `results/raw/<config>/<dataset>.jsonl`. Workdirs and transcripts go to `runs/`. Records taken from another config carry a `miss_from` field.
 
-   **What we actually ran (Gemini free tier, ~10 requests/min and ~500/day):** the staged plan in
-   `assignment2/nightly.py`: the first 15, then the first 30 tasks per dataset; baseline and task on
-   all eight datasets, content and both on hosts, configs, revisions and logs. Requests are spaced
+   **Noise floor:** a second baseline on the first 15 tasks of the file datasets, kept apart from the main results:
+   ```bash
+   uv run python -u -m assignment2.run_experiments --config baseline --datasets hosts,configs,revisions,logs --limit 15 --out results/raw/repeat --runs runs/repeat
+   ```
+
+   **What we actually ran (Gemini free tier, 500 requests/day per project, about 10 requests/min):** the staged plan in
+   `assignment2/nightly.py`, which runs exactly the commands above, with `--miss-from` for task and both. It does the first 15, then the first 30 tasks per dataset; baseline and task on
+   all eight datasets, content and both on the file datasets (hosts, configs, revisions, logs), then on the record datasets (tickets, bugs, docs, citations), then the repeat baseline above. Requests are spaced
    7 s apart and each quota day stops before 450 requests (exit 76), then resumes the next day:
    ```bash
    uv run python -u -m assignment2.nightly --max-requests 450 --request-interval 7
    ```
-   `scripts/nightly.sh` wraps this for launchd (`scripts/local.minhash-nightly.plist`, daily at 02:10
-   local time, after the 00:00 Pacific reset). With a paid key, run the four commands above instead.
+   `scripts/nightly.sh` wraps this and commits `results/raw` (launchd: `scripts/local.minhash-nightly.plist`, daily at 02:10 local time, after the 00:00 Pacific reset; it also runs as a daily cloud routine on branch `t5-runs`). `--no-miss-from` makes the driver run the agent on every miss instead.
 6. **Resume:** re-run the same command. Finished tasks are skipped, and error or truncated lines are rerun. Exit code 75 means the API quota is exhausted; wait, then re-run. Do not delete `runs/` mid-run, because the task index is rebuilt from it. Run only one writer per config at a time.
 7. **Analysis:** `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/*.png`.
 8. **Report PDF:** `pandoc report/REPORT.md -o report/REPORT.pdf --pdf-engine=xelatex --resource-path=report`

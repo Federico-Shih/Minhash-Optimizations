@@ -19,7 +19,10 @@ A wrong answer caused by reuse counts as a failure. Every design choice below fo
 # 2. Setup
 
 - **Datasets (8):** `tickets`, `bugs`, `docs`, `citations` (record datasets) and `hosts`, `configs`, `revisions`, `logs` (corpus datasets). `logs` is kept on purpose as the control for content reuse (section 5.2).
-- **Why `code` and `threads` were left out of the live runs.** Both are still supported offline (`policy.py` handles all ten datasets, `content.py` is generic, and both appear in `results/offline/`). `code` behaves like `configs` for content reuse (66.1 % offline saving), so it adds little new. `threads` is a second "content reuse declines" case next to `logs` (0.0 % at the shipped settings); at `max_ratio` 0.9 it folds 206 of 710 files for only 4.5 % saving. Leaving out two datasets also keeps the full run within the API quota.
+- **Why `code` and `threads` were left out of the live runs.** Both are still supported offline (`policy.py` handles all ten datasets, `content.py` is generic, and both appear in `results/offline/`). `code` behaves like `configs` for content reuse (66.1 % offline saving), so it adds little new. `threads` is a second "content reuse declines" case next to `logs` (0.0 % at the shipped settings); at `max_ratio` 0.9 it folds 206 of 710 files for only 4.5 % saving. Leaving out two datasets also helps keep the runs within the API quota.
+- **Task subset (free-tier quota).** The Gemini free tier allows 500 requests per day per project. We measured 12.46 model requests per task, so the full set of 420 tasks x 4 configurations needs about 17,900 requests, about 36 quota days, against 22 days before the deadline. The live runs are therefore a fixed subset: the **first 15 tasks per dataset (round 1), then the first 30 (round 2)**, the same tasks in every configuration. `assignment2/nightly.py` drives them from a daily routine at 450 requests per night with 7 s between requests, and resumes where it stopped.
+- **Misses are borrowed, not re-run.** When MinHash finds no match, `task` and `both` would run the same code path as `baseline` and `content`. So on a miss, `task` takes `baseline`'s measured run of that task and `both` takes `content`'s (`--miss-from`; the record has a `miss_from` field). This is fair because on a miss the code path is identical, and it means accuracy differences between configurations come only from reuse. Rows with `miss_from` are not fresh agent runs and are counted separately.
+- **Noise floor.** To see how much a metric moves with no change at all, we run `baseline` a second time on round 1 of the four file datasets (60 tasks, `results/raw/repeat/`). Baseline against baseline is the yardstick for the small live differences of `content` and `both`. *Pending: the repeat-baseline run and its per-dataset change in input tokens, requests and wall time.*
 - **Model:** `gemini-3.5-flash-lite` in all four configurations, through the unmodified Spartacus harness pinned to commit `711db625b3513a34c6521010ea64a35635825b5a`.
 - **Harness settings:** `max_turns=40`, `enable_subagents=False`, `persist=False`, with our tools passed as `extra_tools` and metrics collected through `on_event`. `persist=False` keeps `.spartacus/sessions/` out of the workdir, so `list_files` never shows the agent its own session logs.
 - **Prompt:** one constant in every configuration: `Read INSTRUCTIONS.md and complete the task in task.json. Write your answer to answer.json.`
@@ -87,6 +90,7 @@ Folds are lossless: `reconstruct(reference, fold)` rebuilds the original, and bo
 - **Runner** (`assignment2/run_experiments.py`): one stream per dataset in a thread pool, tasks in strict ascending `seq` order, because some duplicates repeat earlier incoming tasks. Each task gets a fresh workdir (`INSTRUCTIONS.md`, `history.jsonl`, `task.json`, `db.json` for citations, scenario files for corpus datasets).
 - **Grading:** the dataset's own `verify.grade`. A task passes only when every check passes; a missing or invalid answer fails. The runner receives only pass/fail.
 - **Metrics per task** (`results/raw/<config>/<dataset>.jsonl`): passed, reused, reuse source and similarity, model requests, tool calls, input and output tokens, `wall_s` (lookup + agent + content + `add_verified`; grading and rate-limit sleeps excluded), `policy_s`, `content_s`, content chars in and out, folds.
+- **Quota and subset:** `--limit N` runs the first N tasks per dataset, `--miss-from {baseline,content}` borrows a miss from that configuration, and `nightly.py` chains these stages (section 2).
 - **Rate limits and resume:** a provider error with `HTTP 429`, `RESOURCE_EXHAUSTED` or `quota` writes no line. The runner discards the workdir, sleeps (60 s doubling, capped at 15 min) and retries the same task, with the pause shared across streams. After 6 consecutive rate-limited attempts it exits with code 75 and prints the resume command. Resume skips finished tasks, rebuilds the task index from saved verified answers, and tolerates a truncated last JSONL line. Each line is fsynced.
 
 # 5. Offline results (no model)
@@ -189,11 +193,11 @@ Sweep (`content_sweep.csv`): `sim_threshold` from 0.3 to 0.7 makes no difference
 
 **Q3. How does the threshold matter?** Lower thresholds find more duplicates but let hard negatives through. Tickets with the validator reuses 20 with 7 wrong at 0.50, and 13 with 0 wrong at 0.55. No single threshold works everywhere: tickets about 0.6, bugs about 0.3, and key-sufficient datasets 1.0 on the key rendering.
 
-**Q4. When is content reuse effective?** On hosts (56.1 %), configs (58.3 %) and revisions (49.9 %), whose files are near-copies line by line. On logs it saves 0.0 %: masked text matches, but every exact line differs, so the savings rule sends the originals. *Pending: live content saving and token change vs baseline.*
+**Q4. When is content reuse effective?** On hosts (56.1 %), configs (58.3 %) and revisions (49.9 %), whose files are near-copies line by line. On logs it saves 0.0 %: masked text matches, but every exact line differs, so the savings rule sends the originals. Live savings are expected to be lower than the offline 49.9–58.3 %. The offline simulation reads every scenario file in order, while the live agent makes about 10 tool calls per task and opens only some files, and each task starts a fresh conversation, so nothing can be folded across tasks. *Pending: live content saving and token change vs baseline.*
 
 **Q5. Which optimization is more valuable?** *Pending live results: compare task, content and both on accuracy, token saving, tool calls and wall time.*
 
-**Q6. Limitations and one improvement.** See section 9.
+**Q6. Limitations and one improvement.** See section 9. Thresholds and validation rules were tuned offline on the provided tasks, so the held-out tasks are the real test of how well they generalise.
 
 # 9. Limitations and one improvement
 
@@ -214,11 +218,19 @@ All commands run from the repository root.
 3. Checks: `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest -m "not live"`
 4. Offline evaluation (no API calls, deterministic):
    `uv run python -m assignment2.eval_offline policy` and `uv run python -m assignment2.eval_offline content`
-5. Live runs, the eight datasets above by default:
-   `uv run python -u -m assignment2.run_experiments --config baseline --workers 2 --min-interval 4`,
-   then the same with `--config task`, `--config content` and `--config both`. Results go to `results/raw/<config>/<dataset>.jsonl`; workdirs and transcripts to `runs/`.
-6. Resume: re-run the same command. Finished tasks are skipped; error and truncated lines rerun. Exit code 75 means the quota is exhausted and the runner prints the resume command. Do not delete `runs/` mid-run: the task index is rebuilt from it.
-7. Analysis: `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/`.
-8. This PDF: `pandoc report/REPORT.md -o report/REPORT.pdf --pdf-engine=xelatex --resource-path=report`
+5. Live runs on the eight datasets, the first 30 tasks each. Run `baseline` and `content` first, because `task` and `both` borrow their misses from them:
+   ```
+   uv run python -u -m assignment2.run_experiments --config baseline --limit 30 --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config task --limit 30 --workers 2 --min-interval 4 --miss-from baseline
+   uv run python -u -m assignment2.run_experiments --config content --limit 30 --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config both --limit 30 --workers 2 --min-interval 4 --miss-from content
+   ```
+   Results go to `results/raw/<config>/<dataset>.jsonl`; workdirs and transcripts to `runs/`. Pacing flags: `--min-interval` (between task starts), `--request-interval` (between model requests), `--max-requests` (stop before this many, exit 76).
+6. Noise floor (second baseline, round 1 of the file datasets):
+   `uv run python -u -m assignment2.run_experiments --config baseline --datasets hosts,configs,revisions,logs --limit 15 --out results/raw/repeat --runs runs/repeat`
+7. Under the free-tier quota, `uv run python -u -m assignment2.nightly --max-requests 450 --request-interval 7` runs all the stages above (rounds of 15 and 30 tasks, borrowed misses, repeat baseline) and stops each day before 450 requests (exit 76). `scripts/nightly.sh` wraps it and commits `results/raw`. Re-run it the next quota day.
+8. Resume: re-run the same command. Finished tasks are skipped; error and truncated lines rerun. Exit code 75 means the quota is exhausted and the runner prints the resume command. Do not delete `runs/` mid-run: the task index is rebuilt from it.
+9. Analysis: `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/`.
+10. This PDF: `pandoc report/REPORT.md -o report/REPORT.pdf --pdf-engine=xelatex --resource-path=report`
 
-*Pending: confirm the task/content/both commands match the flags actually used.*
+*Pending: confirm that the commands in steps 5–6 and 9 match the runs and analysis actually finished (the nightly routine has not finished).*
