@@ -455,6 +455,49 @@ Owns: `assignment2/analyze.py`, `tests/test_analyze.py`, `results/summary.csv`,
      as the control.
 - Tests run the script on a tiny synthetic `results/raw` fixture and check the CSV maths.
 
+**How T5.1–T5.4 actually run (2026-11-12).** The Gemini free tier allows 500 requests per
+day per project; the full set (420 tasks x 4 configs, about 12.5 requests per task) would need
+about 36 quota days against 22 before the deadline. So the runs are a fixed subset, the same
+tasks for every config, driven by `assignment2/nightly.py` from a daily cloud routine on the
+private repo (branch `t5-runs`): first 15, then first 30 tasks per dataset; on a MinHash miss,
+task and both take baseline's and content's measured run of that task (`--miss-from`).
+The report must state all of this (T6.1).
+
+**T5.6 Extra stages: content/both on all 8 datasets, and a noise floor**
+Depends on: T5.0 (nightly driver)
+Owns: `assignment2/nightly.py`, its tests
+
+- After both rounds, run content then both on the record datasets (tickets, bugs, docs,
+  citations), round 1 then round 2, so all four configs cover all 8 datasets, as the
+  assignment text asks.
+- Then run baseline a second time on round 1 of the file datasets into
+  `results/raw/repeat/baseline/`. Baseline against baseline measures the model's run-to-run
+  noise, the yardstick for content and both, whose live differences are small.
+- Expected finish: about 2026-11-28 at 450 requests per night.
+
+**T5.7 analyze.py: subset, borrowed runs and the noise floor**
+Depends on: T5.5, T5.6
+Owns: `assignment2/analyze.py`, `tests/test_analyze.py`, `results/summary.csv`,
+`results/figures/`
+
+- Report per round (first 15, first 30) and say which tasks each row covers.
+- Count `miss_from` rows per config, and keep them out of any "fresh agent run" claim.
+- Read `results/raw/repeat/`: per dataset, the baseline-against-baseline change in input
+  tokens, requests and wall time. Show it as a band (or column) next to the content and
+  both changes, so any change inside the noise is labelled as noise.
+- Live against offline content saving per file dataset (figure 5 already plans it).
+
+**T5.8 Watch the nightly runs until `results/raw/nightly.done` exists**
+Depends on: T5.6
+Owns: nothing (checks only)
+
+- Each day, pull `t5-runs` from the `private` remote and check the log: exit 76 is normal,
+  exit 75 means the quota failed early, and any `error` lines must be re-run.
+- If the run misses two nights, or the forecast passes 2026-11-29, cut scope in this order:
+  the repeat baseline, then round 2 of content/both on the record datasets.
+- **Data freeze: 2026-11-29.** After that, use whatever is finished; the rounds are nested,
+  so round 1 alone is complete. Then disable the routine (trig_01BGy8w4Hv7D85kLDn6mFrWd).
+
 ## Milestone 6 — Report
 
 **T6.1 Report and reproduction instructions**
@@ -491,3 +534,38 @@ Owns: no source files (fixes go to the owning task's files only if trivial; othe
 - Confirm constraint checks: `git diff main --stat -- assignment2/datasets` is empty; the
   three modules contain no `hidden` and no dataset imports; line counts are within 0.3.6.
 - List anything that does not reproduce, with the command and the difference.
+
+**T6.3 Bring the experiment code into the submission branch**
+Depends on: T5.6
+Owns: no new files
+
+- Merge the runner and driver work from `t5-runs` (pacer, `--miss-from`, saved answers,
+  `nightly.py`, `scripts/`) and the final `results/` into the report branch, then into `main`.
+- README and report section 5 list the exact commands, including `--miss-from` and the
+  `--limit` used, and the nightly driver as one way to stay under the free-tier quota.
+
+**T6.4 Report content required for a successful submission**
+Depends on: T5.7
+Owns: `report/REPORT.md`, `report/REPORT.pdf`
+
+Beyond T6.1, the report must:
+- Name the 8 datasets and why `code` and `threads` were left out.
+- State the subset (first 15 and 30 tasks per dataset, the same tasks for every config) and
+  the quota arithmetic behind it (500 requests per day; about 36 days for the full set).
+- State that on a miss, task and both reuse baseline's and content's measured run.
+- Show the live content result next to the offline one, and the noise floor from T5.7.
+  Rewrite Q4 accordingly (offline 56–58 %; live round 1: 5.4 % characters saved).
+- Say in Q6 that thresholds were tuned on the provided tasks; the held-out tasks test them.
+- Build the PDF and check that every figure renders.
+
+**T6.5 Submit**
+Depends on: T6.2, T6.4
+Owns: nothing
+
+- The solution lives only in the private repo. Before 2026-12-04, either push the final
+  `main` to the public fork or give the graders access to the private repo, and confirm
+  the link opens for someone not logged in as the author.
+- Fresh-clone check (T6.2) runs against exactly the commit being submitted.
+- Submit the repository link and `report/REPORT.pdf` by 2026-12-04.
+- Optional, for the author: email the instructor that the free tier forced a fixed task
+  subset, with the numbers from T6.4.

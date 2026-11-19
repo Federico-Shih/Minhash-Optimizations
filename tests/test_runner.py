@@ -246,9 +246,35 @@ def test_nightly_stages_keep_configs_on_the_same_tasks() -> None:
     from assignment2 import nightly
 
     plan = nightly.stages((15, 30))
-    assert [c for c, _, _ in plan[:4]] == ["baseline", "task", "content", "both"]
-    assert {limit for _, limit, _ in plan[:4]} == {15} and plan[-1][1] == 30
+    assert [s[0] for s in plan[:4]] == ["baseline", "task", "content", "both"]
+    assert {s[1] for s in plan[:4]} == {15} and plan[7][1] == 30
     assert plan[2][2] == plan[3][2] == nightly.FILE_DATASETS
+    # the record datasets get content and both after both rounds, in the same order
+    extra = [(c, n, d) for c, n, d, sub in plan[8:12]]
+    assert extra == [
+        ("content", 15, nightly.RECORD_DATASETS), ("both", 15, nightly.RECORD_DATASETS),
+        ("content", 30, nightly.RECORD_DATASETS), ("both", 30, nightly.RECORD_DATASETS),
+    ]  # fmt: skip
+    assert set(nightly.RECORD_DATASETS) | set(nightly.FILE_DATASETS) == set(rx.REPORTED)
+    assert plan[-1] == ("baseline", 15, nightly.FILE_DATASETS, nightly.REPEAT)
+    assert all(sub is None for *_, sub in plan[:-1])
+
+
+def test_nightly_repeat_stage_writes_apart(
+    tmp_path: Path, fake: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from assignment2 import nightly
+
+    monkeypatch.setattr(nightly, "OUT_DIR", tmp_path / "out")
+    monkeypatch.setattr(nightly, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(nightly, "stages", lambda rounds: [
+        ("baseline", 1, ("hosts",), None), ("baseline", 1, ("hosts",), nightly.REPEAT),
+    ])  # fmt: skip
+    assert nightly.main(["--request-interval", "0"]) == 0
+    repeat = tmp_path / "out" / nightly.REPEAT / "baseline" / "hosts.jsonl"
+    assert len(_lines(tmp_path, "baseline", "hosts")) == 1
+    assert len(repeat.read_text().splitlines()) == 1
+    assert fake.calls == 6  # the repeat ran the agent again
 
 
 def test_resume_replays_answers_without_workdirs(
