@@ -537,29 +537,53 @@ Owns: no source files (fixes go to the owning task's files only if trivial; othe
 
 **T6.3 Bring the experiment code into the submission branch**
 Depends on: T5.6
-Owns: no new files
+Owns: `README.md` ("Reproducing our results" section), `report/REPORT.md` section 10 only
 
-- Merge the runner and driver work from `t5-runs` (pacer, `--miss-from`, saved answers,
-  `nightly.py`, `scripts/`) and the final `results/` into the report branch, then into `main`.
-- README and report section 5 list the exact commands, including `--miss-from` and the
-  `--limit` used, and the nightly driver as one way to stay under the free-tier quota.
+- `main` and `t6.1-report-draft` are ancestors of `t5-runs`, so the submission branch is
+  `t6-submission`, cut from `t5-runs`. Later data commits on `t5-runs` touch only
+  `results/raw/` and merge into it without conflicts (T6.4b).
+- README and report section 10 list the exact commands, copied from the code's real flags:
+  the four `run_experiments` commands with `--limit 30`, `--miss-from baseline` for task and
+  `--miss-from content` for both, the pacing flags, the repeat baseline (`--out
+  results/raw/repeat --runs runs/repeat`), and `python -m assignment2.nightly` (or
+  `scripts/nightly.sh`) as the way to stay under the free-tier quota.
+- Do not touch `results/raw/` (the nightly routine owns it).
 
-**T6.4 Report content required for a successful submission**
-Depends on: T5.7
+**T6.4a Report: fixed content that needs no more live data**
+Depends on: T6.3
+Owns: `report/REPORT.md`
+
+- Name the 8 datasets and why `code` and `threads` were left out (check the draft).
+- Section "Experimental setup" (or the closest one): the subset (first 15, then first 30
+  tasks per dataset; the same tasks for every config), why (free tier: 500 requests per day
+  per project; measured 12.46 requests per task; the full 420 tasks x 4 configs needs about
+  17,900 requests, about 36 quota days, against 22 before the deadline), and how it ran
+  (`nightly.py`, 450 requests per night, 7 s spacing).
+- State that on a MinHash miss, task and both take baseline's and content's measured run
+  of the same task (`miss_from` in the records), why this is fair (on a miss the code path
+  is identical), and what it changes (accuracy differences come only from reuse).
+- State the repeat baseline (60 tasks) as the run-to-run noise yardstick; results Pending.
+- Q6: thresholds and validation rules were tuned offline on the provided tasks; the
+  held-out tasks are the real test of generalisation.
+- Q4: keep the offline numbers and add the reason live savings are expected to be lower
+  (the offline simulation reads every scenario file; the live agent makes about 10 tool
+  calls per task, and a fresh conversation per task means nothing can be folded across
+  tasks). Leave the live numbers Pending.
+- Mark every number that still needs live data as *Pending*, as the draft does. No number
+  may come from anywhere but a committed file or this plan.
+
+**T6.4b Report: results and answers from the finished runs**
+Depends on: T5.7, T6.4a
 Owns: `report/REPORT.md`, `report/REPORT.pdf`
 
-Beyond T6.1, the report must:
-- Name the 8 datasets and why `code` and `threads` were left out.
-- State the subset (first 15 and 30 tasks per dataset, the same tasks for every config) and
-  the quota arithmetic behind it (500 requests per day; about 36 days for the full set).
-- State that on a miss, task and both reuse baseline's and content's measured run.
-- Show the live content result next to the offline one, and the noise floor from T5.7.
-  Rewrite Q4 accordingly (offline 56–58 %; live round 1: 5.4 % characters saved).
-- Say in Q6 that thresholds were tuned on the provided tasks; the held-out tasks test them.
-- Build the PDF and check that every figure renders.
+- Merge `t5-runs` into `t6-submission` after the data freeze (T5.8), run T5.7's analysis.
+- Fill every *Pending*: summary table, headline, figures, Q1, Q2, Q4 (offline 56–58 % vs
+  live; round 1 live: 5.4 % characters saved), Q5, the overhead bullet, and the noise floor.
+- Build the PDF (`pandoc report/REPORT.md -o report/REPORT.pdf --pdf-engine=xelatex
+  --resource-path=report`) and check that every figure renders.
 
 **T6.5 Submit**
-Depends on: T6.2, T6.4
+Depends on: T6.2, T6.4b
 Owns: nothing
 
 - The solution lives only in the private repo. Before 2026-12-04, either push the final
@@ -568,4 +592,4 @@ Owns: nothing
 - Fresh-clone check (T6.2) runs against exactly the commit being submitted.
 - Submit the repository link and `report/REPORT.pdf` by 2026-12-04.
 - Optional, for the author: email the instructor that the free tier forced a fixed task
-  subset, with the numbers from T6.4.
+  subset, with the numbers from T6.4a.
