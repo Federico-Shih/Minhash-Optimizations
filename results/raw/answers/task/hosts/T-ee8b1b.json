@@ -1,0 +1,4 @@
+{
+  "host": "cache-04",
+  "mount": "/srv/cache"
+}
