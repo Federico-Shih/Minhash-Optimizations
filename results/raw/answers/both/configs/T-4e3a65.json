@@ -1,0 +1,4 @@
+{
+  "environment": "staging",
+  "key": "payments.provider"
+}
