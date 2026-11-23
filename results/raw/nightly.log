@@ -917,3 +917,49 @@ stage content limit=15 tickets,bugs,docs,citations (127 requests so far)
 Request budget reached (453 of 450); re-run to resume.
 2026-11-22 09:06 stopped (76), 453 requests
 2026-11-22 09:06:32 exit 76
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+2026-11-23 08:13 start, budget 450
+stage baseline limit=15 tickets,bugs,docs,citations,hosts,configs,revisions,logs (0 requests so far)
+stage task limit=15 tickets,bugs,docs,citations,hosts,configs,revisions,logs (0 requests so far)
+stage content limit=15 hosts,configs,revisions,logs (0 requests so far)
+stage both limit=15 hosts,configs,revisions,logs (0 requests so far)
+stage baseline limit=30 tickets,bugs,docs,citations,hosts,configs,revisions,logs (0 requests so far)
+stage task limit=30 tickets,bugs,docs,citations,hosts,configs,revisions,logs (0 requests so far)
+stage content limit=30 hosts,configs,revisions,logs (0 requests so far)
+[content/logs] T-54aac8 seq=29 passed=True reused=False error=None
+stage both limit=30 hosts,configs,revisions,logs (9 requests so far)
+stage content limit=15 tickets,bugs,docs,citations (9 requests so far)
+[content/bugs] T-045598 seq=11 passed=True reused=False error=None
+[content/tickets] T-dd28f0 seq=15 passed=True reused=False error=None
+[content/bugs] T-517a13 seq=12 passed=False reused=False error=None
+[content/docs] T-bec0fe seq=1 passed=True reused=False error=None
+[content/docs] T-8a000c seq=2 passed=True reused=False error=None
+[content/docs] T-a24d3d seq=3 passed=True reused=False error=None
+[content/docs] T-daca19 seq=4 passed=True reused=False error=None
+[content/bugs] T-ac643b seq=13 passed=False reused=False error=None
+[content/bugs] T-32bd31 seq=14 passed=True reused=False error=None
+[content/docs] T-9f7d7c seq=5 passed=True reused=False error=None
+[content/docs] T-762104 seq=6 passed=True reused=False error=None
+[content/bugs] T-96a367 seq=15 passed=False reused=False error=None
+[content/docs] T-fff8e2 seq=7 passed=True reused=False error=None
+[content/citations] T-6aebce seq=1 passed=True reused=False error=None
+[content/docs] T-71db26 seq=8 passed=True reused=False error=None
+[content/docs] T-a1eccd seq=9 passed=False reused=False error=None
+[content/citations] T-aeee29 seq=2 passed=True reused=False error=None
+[content/docs] T-46d840 seq=10 passed=True reused=False error=None
+[content/citations] T-3f588b seq=3 passed=True reused=False error=None
+[content/docs] T-56b268 seq=11 passed=True reused=False error=None
+[content/citations] T-52023e seq=4 passed=False reused=False error=None
+[content/docs] T-fc0f1b seq=12 passed=True reused=False error=None
+[content/docs] T-37e1c7 seq=13 passed=True reused=False error=None
+[content/citations] T-4620e4 seq=5 passed=True reused=False error=None
+[content/docs] T-c9042c seq=14 passed=True reused=False error=None
+[content/citations] T-f4c39f seq=6 passed=True reused=False error=None
+[content/docs] T-8b27ff seq=15 passed=True reused=False error=None
+[content/citations] T-717be4 seq=7 passed=False reused=False error=None
+[content/citations] T-6e2719 seq=8 passed=True reused=False error=None
+[content/citations] T-d42368 seq=9 passed=True reused=False error=None
+[content/citations] T-ef3d05 seq=10 passed=True reused=False error=None
+Request budget reached (439 of 450); re-run to resume.
+2026-11-23 09:05 stopped (76), 439 requests
+2026-11-23 09:05:01 exit 76
