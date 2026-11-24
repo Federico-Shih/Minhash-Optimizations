@@ -963,3 +963,116 @@ stage content limit=15 tickets,bugs,docs,citations (9 requests so far)
 Request budget reached (439 of 450); re-run to resume.
 2026-11-23 09:05 stopped (76), 439 requests
 2026-11-23 09:05:01 exit 76
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+2026-11-24 08:11 start, budget 450
+stage baseline limit=15 tickets,bugs,docs,citations,hosts,configs,revisions,logs (0 requests so far)
+stage task limit=15 tickets,bugs,docs,citations,hosts,configs,revisions,logs (0 requests so far)
+stage content limit=15 hosts,configs,revisions,logs (0 requests so far)
+stage both limit=15 hosts,configs,revisions,logs (0 requests so far)
+stage baseline limit=30 tickets,bugs,docs,citations,hosts,configs,revisions,logs (0 requests so far)
+stage task limit=30 tickets,bugs,docs,citations,hosts,configs,revisions,logs (0 requests so far)
+stage content limit=30 hosts,configs,revisions,logs (0 requests so far)
+stage both limit=30 hosts,configs,revisions,logs (0 requests so far)
+stage content limit=15 tickets,bugs,docs,citations (0 requests so far)
+[content/citations] T-dafefc seq=11 passed=True reused=False error=None
+[content/citations] T-27c8ee seq=12 passed=True reused=False error=None
+[content/citations] T-1cdd71 seq=13 passed=True reused=False error=None
+[content/citations] T-1b5ab9 seq=14 passed=True reused=False error=None
+[content/citations] T-68ba45 seq=15 passed=True reused=False error=None
+stage both limit=15 tickets,bugs,docs,citations (75 requests so far)
+[both/tickets] T-c24ed9 seq=1 passed=True reused=False error=None
+[both/bugs] T-77ebd3 seq=1 passed=True reused=False error=None
+[both/tickets] T-a1baca seq=2 passed=True reused=False error=None
+[both/bugs] T-90de5f seq=2 passed=True reused=False error=None
+[both/tickets] T-53f313 seq=3 passed=True reused=False error=None
+[both/bugs] T-8d0531 seq=3 passed=True reused=False error=None
+[both/tickets] T-f7c48c seq=4 passed=True reused=False error=None
+[both/bugs] T-986f57 seq=4 passed=True reused=False error=None
+[both/tickets] T-295009 seq=5 passed=True reused=False error=None
+[both/bugs] T-67e674 seq=5 passed=True reused=False error=None
+[both/tickets] T-27a7f4 seq=6 passed=True reused=False error=None
+[both/bugs] T-e5023d seq=6 passed=True reused=False error=None
+[both/tickets] T-4d016b seq=7 passed=True reused=False error=None[both/bugs] T-7fbf8b seq=7 passed=True reused=False error=None
+
+[both/bugs] T-63ed36 seq=8 passed=True reused=True error=None
+[both/tickets] T-c4a890 seq=8 passed=True reused=True error=None
+[both/bugs] T-344f1a seq=9 passed=True reused=False error=None
+[both/bugs] T-8a9bff seq=10 passed=True reused=True error=None
+[both/tickets] T-1cb53c seq=9 passed=True reused=False error=None
+[both/bugs] T-045598 seq=11 passed=True reused=True error=None
+[both/tickets] T-a4f2cd seq=10 passed=True reused=False error=None
+[both/bugs] T-517a13 seq=12 passed=False reused=False error=None
+[both/tickets] T-17ccf4 seq=11 passed=True reused=True error=None
+[both/bugs] T-ac643b seq=13 passed=False reused=False error=None
+[both/tickets] T-879895 seq=12 passed=True reused=False error=None
+[both/bugs] T-32bd31 seq=14 passed=True reused=True error=None
+[both/tickets] T-e65487 seq=13 passed=False reused=False error=None
+[both/bugs] T-96a367 seq=15 passed=False reused=False error=None
+[both/tickets] T-552742 seq=14 passed=True reused=True error=None
+[both/tickets] T-dd28f0 seq=15 passed=True reused=False error=None
+[both/docs] T-bec0fe seq=1 passed=True reused=False error=None
+[both/docs] T-8a000c seq=2 passed=True reused=False error=None
+[both/citations] T-6aebce seq=1 passed=True reused=True error=None
+[both/docs] T-a24d3d seq=3 passed=True reused=True error=None
+[both/citations] T-aeee29 seq=2 passed=True reused=False error=None
+[both/docs] T-daca19 seq=4 passed=True reused=True error=None
+[both/citations] T-3f588b seq=3 passed=True reused=False error=None
+[both/docs] T-9f7d7c seq=5 passed=True reused=False error=None
+[both/citations] T-52023e seq=4 passed=False reused=False error=None
+[both/docs] T-762104 seq=6 passed=True reused=False error=None
+[both/citations] T-4620e4 seq=5 passed=True reused=True error=None
+[both/docs] T-fff8e2 seq=7 passed=True reused=False error=None
+[both/citations] T-f4c39f seq=6 passed=True reused=False error=None
+[both/docs] T-71db26 seq=8 passed=True reused=True error=None
+[both/citations] T-717be4 seq=7 passed=True reused=True error=None
+[both/docs] T-a1eccd seq=9 passed=True reused=True error=None
+[both/citations] T-6e2719 seq=8 passed=True reused=True error=None
+[both/citations] T-d42368 seq=9 passed=True reused=False error=None
+[both/docs] T-46d840 seq=10 passed=True reused=False error=None
+[both/citations] T-ef3d05 seq=10 passed=True reused=True error=None
+[both/docs] T-56b268 seq=11 passed=True reused=False error=None
+[both/citations] T-dafefc seq=11 passed=True reused=True error=None
+[both/docs] T-fc0f1b seq=12 passed=True reused=True error=None
+[both/citations] T-27c8ee seq=12 passed=True reused=False error=None
+[both/docs] T-37e1c7 seq=13 passed=True reused=True error=None
+[both/citations] T-1cdd71 seq=13 passed=True reused=False error=None
+[both/docs] T-c9042c seq=14 passed=True reused=True error=None
+[both/citations] T-1b5ab9 seq=14 passed=True reused=False error=None
+[both/docs] T-8b27ff seq=15 passed=True reused=True error=None
+[both/citations] T-68ba45 seq=15 passed=True reused=False error=None
+stage content limit=30 tickets,bugs,docs,citations (75 requests so far)
+[content/tickets] T-bcf21d seq=16 passed=False reused=False error=None
+[content/bugs] T-3dfe12 seq=16 passed=True reused=False error=None
+[content/tickets] T-ba3d95 seq=17 passed=True reused=False error=None
+[content/tickets] T-60a009 seq=18 passed=True reused=False error=None
+[content/bugs] T-2719d2 seq=17 passed=True reused=False error=None
+[content/tickets] T-45f943 seq=19 passed=True reused=False error=None
+[content/bugs] T-1e5bcf seq=18 passed=False reused=False error=None
+[content/tickets] T-f72345 seq=20 passed=False reused=False error=ConnectionResetError: [Errno 104] Connection reset by peer
+[content/bugs] T-b7279b seq=19 passed=True reused=False error=None
+[content/tickets] T-1fa375 seq=21 passed=True reused=False error=None
+[content/bugs] T-8cd84b seq=20 passed=True reused=False error=None
+[content/tickets] T-4f1c1a seq=22 passed=True reused=False error=None
+[content/bugs] T-a2590b seq=21 passed=True reused=False error=None
+[content/tickets] T-bbf2cf seq=23 passed=True reused=False error=None
+[content/bugs] T-b281d9 seq=22 passed=True reused=False error=None
+[content/tickets] T-aeb269 seq=24 passed=True reused=False error=None
+[content/bugs] T-9e34dc seq=23 passed=True reused=False error=None
+[content/tickets] T-209a4b seq=25 passed=True reused=False error=None
+[content/tickets] T-9cd44e seq=26 passed=True reused=False error=None
+[content/tickets] T-fc2c7e seq=27 passed=True reused=False error=None
+[content/bugs] T-27278a seq=24 passed=True reused=False error=None
+[content/tickets] T-acca64 seq=28 passed=True reused=False error=None
+[content/bugs] T-ef4b49 seq=25 passed=True reused=False error=None
+[content/tickets] T-456ba1 seq=29 passed=False reused=False error=None
+[content/bugs] T-eaa2bc seq=26 passed=True reused=False error=None
+[content/tickets] T-b28262 seq=30 passed=True reused=False error=None
+[content/bugs] T-b97fa6 seq=27 passed=True reused=False error=None
+[content/docs] T-6d4e20 seq=16 passed=True reused=False error=None
+[content/bugs] T-a88be3 seq=28 passed=True reused=False error=None
+[content/docs] T-2b283f seq=17 passed=True reused=False error=None
+[content/docs] T-7599c7 seq=18 passed=True reused=False error=None
+[content/bugs] T-7d7283 seq=29 passed=True reused=False error=None
+Request budget reached (443 of 450); re-run to resume.
+2026-11-24 09:05 stopped (76), 443 requests
+2026-11-24 09:05:05 exit 76
