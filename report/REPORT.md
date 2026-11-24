@@ -218,19 +218,19 @@ All commands run from the repository root.
 3. Checks: `uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest -m "not live"`
 4. Offline evaluation (no API calls, deterministic):
    `uv run python -m assignment2.eval_offline policy` and `uv run python -m assignment2.eval_offline content`
-5. Live runs on the eight datasets, the first 30 tasks each. Run `baseline` and `content` first, because `task` and `both` borrow their misses from them:
+5. Live runs on the eight datasets. By default every incoming task runs (420 in total); the results in this report are the first 30 tasks per dataset, so add `--limit 30` to reproduce them exactly. Run `baseline` and `content` first, because `task` and `both` borrow their misses from them:
    ```
-   uv run python -u -m assignment2.run_experiments --config baseline --limit 30 --workers 2 --min-interval 4
-   uv run python -u -m assignment2.run_experiments --config task --limit 30 --workers 2 --min-interval 4 --miss-from baseline
-   uv run python -u -m assignment2.run_experiments --config content --limit 30 --workers 2 --min-interval 4
-   uv run python -u -m assignment2.run_experiments --config both --limit 30 --workers 2 --min-interval 4 --miss-from content
+   uv run python -u -m assignment2.run_experiments --config baseline --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config task     --workers 2 --min-interval 4 --miss-from baseline
+   uv run python -u -m assignment2.run_experiments --config content  --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config both     --workers 2 --min-interval 4 --miss-from content
    ```
    Results go to `results/raw/<config>/<dataset>.jsonl`; workdirs and transcripts to `runs/`. Pacing flags: `--min-interval` (between task starts), `--request-interval` (between model requests), `--max-requests` (stop before this many, exit 76).
 6. Noise floor (second baseline, round 1 of the file datasets):
    `uv run python -u -m assignment2.run_experiments --config baseline --datasets hosts,configs,revisions,logs --limit 15 --out results/raw/repeat --runs runs/repeat`
 7. Under the free-tier quota, `uv run python -u -m assignment2.nightly --max-requests 450 --request-interval 7` runs all the stages above (rounds of 15 and 30 tasks, borrowed misses, repeat baseline) and stops each day before 450 requests (exit 76). `scripts/nightly.sh` wraps it and commits `results/raw`. Re-run it the next quota day.
 8. Resume: re-run the same command. Finished tasks are skipped; error and truncated lines rerun. Exit code 75 means the quota is exhausted and the runner prints the resume command. Do not delete `runs/` mid-run: the task index is rebuilt from it.
-9. Analysis: `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/`.
+9. Analysis: `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/`. It reads only the first 30 tasks per dataset (`--limit 30`, the default), so the reported tables come out the same after a full run; `--limit 0` analyzes every task.
 10. This PDF: `pandoc report/REPORT.md -o report/REPORT.pdf --pdf-engine=xelatex --resource-path=report`
 
 *Pending: confirm that the commands in steps 5–6 and 9 match the runs and analysis actually finished (the nightly routine has not finished).*

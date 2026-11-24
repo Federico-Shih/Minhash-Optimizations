@@ -118,3 +118,15 @@ def test_committed_smoke_results_summarize() -> None:
     rows = _rows(ROOT / "results" / "smoke")
     assert {r["config"] for r in rows.values() if r["tasks"] == 3} == set(analyze.CONFIGS)
     assert all(rows[(d, c)]["compared"] == 3 for d in ("tickets", "hosts") for c in analyze.CONFIGS)
+
+
+def test_limit_keeps_the_first_tasks_per_dataset(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    _write(raw, "baseline", "tickets", [_line("early", seq=30), _line("late", seq=31)])
+    results = analyze.load_results(raw)
+    capped = {(r["dataset"], r["config"]): r for r in analyze.summary_rows(results, 30)}
+    assert capped[("tickets", "baseline")]["tasks"] == 1
+    assert capped[("tickets", "baseline")]["expected"] == 30
+    full = {(r["dataset"], r["config"]): r for r in analyze.summary_rows(results, 0)}
+    assert full[("tickets", "baseline")]["tasks"] == 2
+    assert full[("tickets", "baseline")]["expected"] == 70

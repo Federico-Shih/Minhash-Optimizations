@@ -167,12 +167,12 @@ All commands run from the repository root. The report is `report/REPORT.pdf` (so
 4. **Offline evaluation** (no API calls, deterministic):
    - `uv run python -m assignment2.eval_offline policy`: task reuse graded with `verify.py`, written to `results/offline/policy_*.csv`
    - `uv run python -m assignment2.eval_offline content`: content folding savings, written to `results/offline/content_*.csv`
-5. **Live runs** (the eight reported datasets by default). With a paid key, the full set is the four commands below; add `--limit 30` for the subset we report. On a MinHash miss, `task` takes `baseline`'s measured run of that task (`--miss-from baseline`) and `both` takes `content`'s (`--miss-from content`), so run `baseline` and `content` first:
+5. **Live runs** (the eight reported datasets by default). By default every incoming task runs (420 tasks across the 8 datasets). Our reported evaluation is the **first 30 tasks per dataset**: add `--limit 30` to each command. On a MinHash miss, `task` takes `baseline`'s measured run of that task (`--miss-from baseline`) and `both` takes `content`'s (`--miss-from content`), so run `baseline` and `content` first:
    ```bash
-   uv run python -u -m assignment2.run_experiments --config baseline --limit 30 --workers 2 --min-interval 4
-   uv run python -u -m assignment2.run_experiments --config task     --limit 30 --workers 2 --min-interval 4 --miss-from baseline
-   uv run python -u -m assignment2.run_experiments --config content  --limit 30 --workers 2 --min-interval 4
-   uv run python -u -m assignment2.run_experiments --config both     --limit 30 --workers 2 --min-interval 4 --miss-from content
+   uv run python -u -m assignment2.run_experiments --config baseline --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config task     --workers 2 --min-interval 4 --miss-from baseline
+   uv run python -u -m assignment2.run_experiments --config content  --workers 2 --min-interval 4
+   uv run python -u -m assignment2.run_experiments --config both     --workers 2 --min-interval 4 --miss-from content
    ```
    Pacing flags: `--min-interval` (seconds between task starts), `--request-interval` (seconds between model requests) and `--max-requests` (stop before this many; exit 76). Results go to `results/raw/<config>/<dataset>.jsonl`. Workdirs and transcripts go to `runs/`. Records taken from another config carry a `miss_from` field.
 
@@ -190,5 +190,5 @@ All commands run from the repository root. The report is `report/REPORT.pdf` (so
    ```
    `scripts/nightly.sh` wraps this and commits `results/raw` (launchd: `scripts/local.minhash-nightly.plist`, daily at 02:10 local time, after the 00:00 Pacific reset; it also runs as a daily cloud routine on branch `t5-runs`). `--no-miss-from` makes the driver run the agent on every miss instead.
 6. **Resume:** re-run the same command. Finished tasks are skipped, and error or truncated lines are rerun. Exit code 75 means the API quota is exhausted; wait, then re-run. Do not delete `runs/` mid-run, because the task index is rebuilt from it. Run only one writer per config at a time.
-7. **Analysis:** `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/*.png`.
+7. **Analysis:** `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/*.png` from the first 30 tasks per dataset, the reported evaluation, even if more tasks were run. `--limit 0` analyzes every task that was run.
 8. **Report PDF:** `pandoc report/REPORT.md -o report/REPORT.pdf --pdf-engine=xelatex --resource-path=report`

@@ -10,8 +10,13 @@ so partial runs are compared like for like. Percent changes are of the summed me
 those tasks; accuracy change is in percentage points. A change against a baseline total of
 zero (e.g. policy seconds) is left blank.
 
+Only the first `--limit` tasks per dataset (by `seq`, default 30: the subset the report
+evaluates) are read, so runs over the full set still give the reported table; `--limit 0`
+reads every task.
+
     python -m assignment2.analyze [--raw results/raw] [--offline results/offline]
                                   [--summary results/summary.csv] [--figures results/figures]
+                                  [--limit 30]
 """
 
 import argparse
@@ -24,12 +29,13 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure  # pyplot-free: no GUI backend or global state
 
 from assignment2.eval_offline import CORPUS_DATASETS, DATASETS_DIR, ROOT
-from assignment2.run_experiments import CONFIGS, REPORTED
+from assignment2.run_experiments import CONFIGS, REPORTED, task_files
 
 RAW_DIR = ROOT / "results" / "raw"
 OFFLINE_DIR = ROOT / "results" / "offline"
 SUMMARY_CSV = ROOT / "results" / "summary.csv"
 FIGURES_DIR = ROOT / "results" / "figures"
+EVAL_LIMIT = 30  # tasks per dataset in the reported evaluation (free-tier quota)
 METRICS = ("model_requests", "tool_calls", "input_tokens", "wall_s", "policy_s", "content_s")
 SWEEP_DATASETS = ("tickets", "bugs", "docs", "citations")
 CONTROL = "logs"  # no near-duplicate files, so content reuse should save nothing
@@ -64,13 +70,32 @@ def load_results(raw: Path) -> Results:
     return results
 
 
+def first_tasks(results: Results, limit: int | None) -> Results:
+    """Keep the lines of each dataset's first `limit` incoming tasks (by `seq`)."""
+    if not limit:
+        return results
+    cutoffs: dict[str, int | None] = {}
+    for _, dataset in results:
+        if dataset not in cutoffs:
+            seqs = [task["seq"] for task, _ in task_files(dataset)]
+            cutoffs[dataset] = seqs[limit - 1] if len(seqs) >= limit else None
+    return {
+        key: {t: r for t, r in tasks.items() if cutoffs[key[1]] is None
+              or r.get("seq") is None or r["seq"] <= cutoffs[key[1]]}
+        for key, tasks in results.items()
+    }  # fmt: skip
+
+
 def _ordered(found: set[str], known: tuple[str, ...]) -> list[str]:
     return [k for k in known if k in found] + sorted(found - set(known))
 
 
-def expected_tasks(dataset: str) -> int | None:
+def expected_tasks(dataset: str, limit: int | None = None) -> int | None:
     incoming = DATASETS_DIR / dataset / "env" / "incoming"
-    return len(list(incoming.glob("*.json"))) if incoming.is_dir() else None
+    if not incoming.is_dir():
+        return None
+    count = len(list(incoming.glob("*.json")))
+    return min(count, limit) if limit else count
 
 
 def _pct(new: float, old: float) -> float | None:
@@ -114,13 +139,14 @@ def summarize(dataset: str, config: str, tasks: dict[str, dict], base: dict[str,
     return row
 
 
-def summary_rows(results: Results) -> list[dict]:
+def summary_rows(results: Results, limit: int | None = None) -> list[dict]:
     """A row for every (dataset, config) seen anywhere, plus the four standard configs."""
+    results = first_tasks(results, limit)
     datasets = _ordered({d for _, d in results}, REPORTED)
     configs = _ordered({c for c, _ in results} | set(CONFIGS), CONFIGS)
     rows = []
     for dataset in datasets:
-        base, expected = results.get(("baseline", dataset)), expected_tasks(dataset)
+        base, expected = results.get(("baseline", dataset)), expected_tasks(dataset, limit)
         for config in configs:
             tasks = results.get((config, dataset), {})
             rows.append(summarize(dataset, config, tasks, base, expected))
@@ -328,8 +354,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--offline", type=Path, default=OFFLINE_DIR)
     parser.add_argument("--summary", type=Path, default=SUMMARY_CSV)
     parser.add_argument("--figures", type=Path, default=FIGURES_DIR)
+    parser.add_argument("--limit", type=int, default=EVAL_LIMIT,
+                        help="first N tasks per dataset (default %(default)s); 0 for all")  # fmt: skip
     args = parser.parse_args(argv)
-    rows = summary_rows(load_results(args.raw))
+    rows = summary_rows(load_results(args.raw), args.limit)
     if not rows:
         print(f"no results under {args.raw}; nothing written")
         return 0
