@@ -1,0 +1,4 @@
+{
+  "host": "worker-06",
+  "service": "fluent-bit"
+}

@@ -1,0 +1,8 @@
+{
+  "doi": "10.5555/kdd.2015.2ed7",
+  "status": "incorrect",
+  "wrong_fields": [
+    "authors",
+    "venue"
+  ]
+}
