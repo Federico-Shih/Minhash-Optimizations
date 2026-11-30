@@ -1,0 +1,5 @@
+dataset,tasks,repeat_input_tokens_change_pct,repeat_model_requests_change_pct,repeat_wall_s_change_pct,content_input_tokens_change_pct,content_model_requests_change_pct,content_wall_s_change_pct,both_input_tokens_change_pct,both_model_requests_change_pct,both_wall_s_change_pct
+configs,15,29.9108,2.3392,172.5837,54.1426,8.7719,18.6544,-11.936,-46.7836,-39.486
+hosts,15,1.5713,-3.3333,72.5957,-35.9632,-6,-33.5748,-64.4166,-44.6667,-59.7871
+logs,15,-31.2779,-6.8966,17.7919,-24.1774,-2.8736,91.6753,-54.2073,-50,34.0906
+revisions,15,-14.6788,0.4854,18.2324,-15.6921,4.3689,37.9725,-31.3986,-12.1359,22.1601

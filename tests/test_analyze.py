@@ -130,3 +130,25 @@ def test_limit_keeps_the_first_tasks_per_dataset(tmp_path: Path) -> None:
     full = {(r["dataset"], r["config"]): r for r in analyze.summary_rows(results, 0)}
     assert full[("tickets", "baseline")]["tasks"] == 2
     assert full[("tickets", "baseline")]["expected"] == 70
+
+
+def test_borrowed_rounds_and_noise(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    _write(raw, "baseline", "hosts", [_line("a", seq=1), _line("b", seq=20, input_tokens=3000)])
+    _write(raw, "task", "hosts", [_line("a", seq=1, miss_from="baseline"),
+                                  _line("b", seq=20, reused=True, input_tokens=0)])  # fmt: skip
+    _write(raw, "content", "hosts", [_line("a", seq=1, input_tokens=1100),
+                                     _line("b", seq=20, input_tokens=3000)])  # fmt: skip
+    _write(raw, "both", "hosts", [_line("a", seq=1, input_tokens=900), _line("b", seq=20)])
+    _write(raw / "repeat", "baseline", "hosts", [_line("a", seq=1, input_tokens=1200)])
+    results = analyze.load_results(raw)
+    task = next(r for r in analyze.summary_rows(results) if r["config"] == "task")
+    assert (task["borrowed"], task["reused"], task["fresh_runs"]) == (1, 1, 0)
+    rounds = {(r["round"], r["config"]): r for r in analyze.round_rows(results)}
+    assert rounds[(15, "baseline")]["tasks"] == 1 and rounds[(30, "baseline")]["tasks"] == 2
+    assert rounds[(30, "task")]["input_tokens_change_pct"] == pytest.approx(-75)
+    (noise,) = analyze.noise_rows(results, analyze.load_results(raw / "repeat"))
+    assert noise["tasks"] == 1
+    assert noise["repeat_input_tokens_change_pct"] == pytest.approx(20)
+    assert noise["content_input_tokens_change_pct"] == pytest.approx(10)
+    assert noise["both_input_tokens_change_pct"] == pytest.approx(-10)

@@ -14,6 +14,13 @@ Only the first `--limit` tasks per dataset (by `seq`, default 30: the subset the
 evaluates) are read, so runs over the full set still give the reported table; `--limit 0`
 reads every task.
 
+Besides `summary.csv` (one row per dataset and config) it writes `rounds.csv` (each config's
+totals over all datasets for round 1, the first 15 tasks, and round 2, the first 30) and
+`noise.csv` (the repeat baseline under `<raw>/repeat/` against the first baseline on the same
+tasks, next to content and both, so a change inside run-to-run noise reads as noise). Rows
+with `miss_from` are counted as `borrowed`: they copy another config's measured run and are
+not fresh agent runs.
+
     python -m assignment2.analyze [--raw results/raw] [--offline results/offline]
                                   [--summary results/summary.csv] [--figures results/figures]
                                   [--limit 30]
@@ -34,6 +41,8 @@ from assignment2.run_experiments import CONFIGS, REPORTED, task_files
 RAW_DIR = ROOT / "results" / "raw"
 OFFLINE_DIR = ROOT / "results" / "offline"
 SUMMARY_CSV = ROOT / "results" / "summary.csv"
+ROUNDS = (15, 30)  # nested subsets run by nightly.py
+NOISE_METRICS = ("input_tokens", "model_requests", "wall_s")
 FIGURES_DIR = ROOT / "results" / "figures"
 EVAL_LIMIT = 30  # tasks per dataset in the reported evaluation (free-tier quota)
 METRICS = ("model_requests", "tool_calls", "input_tokens", "wall_s", "policy_s", "content_s")
@@ -117,6 +126,8 @@ def summarize(dataset: str, config: str, tasks: dict[str, dict], base: dict[str,
     row["accuracy"] = passed / n if n else None
     row["reuse_rate"] = reused / n if n else None
     row["reused"] = reused
+    row["borrowed"] = sum(bool(r.get("miss_from")) for r in lines)
+    row["fresh_runs"] = n - reused - row["borrowed"]
     row["wrong_reuses"] = sum(bool(r.get("reused")) and not r.get("passed") for r in lines)
     for metric in METRICS:
         row[f"total_{metric}"] = _total(lines, metric)
@@ -153,6 +164,45 @@ def summary_rows(results: Results, limit: int | None = None) -> list[dict]:
     return rows
 
 
+def round_rows(results: Results, rounds: tuple[int, ...] = ROUNDS) -> list[dict]:
+    """Each config's totals over every dataset, per round (first N tasks per dataset)."""
+    rows = []
+    for limit in rounds:
+        capped = first_tasks(results, limit)
+        merged = {c: {f"{d}/{t}": r for (c2, d), tasks in capped.items() if c2 == c
+                      for t, r in tasks.items()} for c in {c for c, _ in capped}}  # fmt: skip
+        base = merged.get("baseline", {})
+        for config in _ordered(set(merged) | set(CONFIGS), CONFIGS):
+            tasks = merged.get(config, {})
+            row = summarize("all", config, tasks, base, None)
+            datasets = {key.split("/")[0] for key in tasks}
+            rows.append({"round": limit, "datasets": len(datasets)} | row)
+    return rows
+
+
+def noise_rows(results: Results, repeat: Results) -> list[dict]:
+    """Per dataset with a repeat baseline: percent change of each metric against the first
+    baseline on the same tasks, for the repeat (the noise) and for content and both."""
+    rows = []
+    for (config, dataset), again in sorted(repeat.items()):
+        base = results.get(("baseline", dataset), {})
+        if config != "baseline" or not base:
+            continue
+        others = {c: results.get((c, dataset), {}) for c in ("content", "both")}
+        common = sorted(
+            set(again) & set(base) & set.intersection(*(set(o) for o in others.values()))
+        )
+        row: dict = {"dataset": dataset, "tasks": len(common)}
+        for name, tasks in ({"repeat": again} | others).items():
+            for metric in NOISE_METRICS:
+                old = _total([base[t] for t in common], metric)
+                row[f"{name}_{metric}_change_pct"] = _pct(
+                    _total([tasks[t] for t in common], metric), old
+                )
+        rows.append(row)
+    return rows
+
+
 def _fmt(value: object) -> object:
     if value is None:
         return ""
@@ -162,6 +212,8 @@ def _fmt(value: object) -> object:
 
 
 def write_summary(path: Path, rows: list[dict]) -> None:
+    if not rows:
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
@@ -336,7 +388,28 @@ def fig_content_savings(rows: list[dict], offline: list[dict], out: Path) -> Pat
     return _save(fig, out / "content_savings.png")
 
 
-def make_figures(rows: list[dict], offline_dir: Path, out: Path) -> dict[str, Path | None]:
+def fig_noise_floor(noise: list[dict], out: Path) -> Path | None:
+    if not noise:
+        return None
+    datasets = [r["dataset"] for r in noise]
+    names = {"repeat": "baseline again (noise)", "content": "content", "both": "both"}
+    series = {label: [r.get(f"{key}_input_tokens_change_pct") for r in noise]
+              for key, label in names.items()}  # fmt: skip
+    colors = {names["repeat"]: COLORS["baseline"], "content": COLORS["content"],
+              "both": COLORS["both"]}  # fmt: skip
+    fig = Figure(figsize=(7.5, 4.5))
+    ax = fig.subplots()
+    _style(ax)
+    ax.grid(False, axis="x")
+    ax.axhline(0, color=MUTED, linewidth=1)
+    _grouped_bars(ax, datasets, series, colors, label_values=True)
+    ax.set_ylabel("input tokens vs first baseline (%)")
+    ax.set_title("Run-to-run noise against the content and both changes (same tasks)", loc="left")
+    return _save(fig, out / "noise_floor.png")
+
+
+def make_figures(rows: list[dict], offline_dir: Path, out: Path,
+                 noise: list[dict] | None = None) -> dict[str, Path | None]:  # fmt: skip
     sweep = read_offline_csv(offline_dir / "policy_sweep.csv")
     content = read_offline_csv(offline_dir / "content_summary.csv")
     return {
@@ -345,6 +418,7 @@ def make_figures(rows: list[dict], offline_dir: Path, out: Path) -> dict[str, Pa
         "across_datasets": fig_across_datasets(rows, out),
         "overhead_vs_savings": fig_overhead_vs_savings(rows, out),
         "content_savings": fig_content_savings(rows, content, out),
+        "noise_floor": fig_noise_floor(noise or [], out),
     }
 
 
@@ -357,16 +431,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=EVAL_LIMIT,
                         help="first N tasks per dataset (default %(default)s); 0 for all")  # fmt: skip
     args = parser.parse_args(argv)
-    rows = summary_rows(load_results(args.raw), args.limit)
+    results = load_results(args.raw)
+    rows = summary_rows(results, args.limit)
     if not rows:
         print(f"no results under {args.raw}; nothing written")
         return 0
+    noise = noise_rows(first_tasks(results, args.limit), load_results(args.raw / "repeat"))
     write_summary(args.summary, rows)
-    print(f"wrote {args.summary}")
+    write_summary(args.summary.with_name("rounds.csv"), round_rows(results))
+    write_summary(args.summary.with_name("noise.csv"), noise)
+    print(f"wrote {args.summary}, rounds.csv, noise.csv")
     for row in rows:
         acc = "" if row["accuracy"] is None else f" accuracy={row['accuracy']:.3f}"
         print(f"  {row['dataset']}/{row['config']}: {row['status']} {row['tasks']} tasks{acc}")
-    for name, path in make_figures(rows, args.offline, args.figures).items():
+    for name, path in make_figures(rows, args.offline, args.figures, noise).items():
         print(f"wrote {path}" if path else f"skipped {name}.png (no data)")
     return 0
 
