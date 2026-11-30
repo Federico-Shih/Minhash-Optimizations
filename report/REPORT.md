@@ -1,11 +1,11 @@
 ---
 title: "MinHash for Efficient Agent Trajectories"
-subtitle: "COMP 480/580 Assignment 2 — Report (draft)"
+subtitle: "COMP 480/580 Assignment 2 — Report"
 geometry: margin=2.2cm
 fontsize: 10pt
 ---
 
-> **Draft.** Everything below that depends only on committed offline results (`results/offline/`) and the smoke run (`results/smoke/`) is filled in. Live results from the four full runs are not finished yet; their places are marked *Pending*. No number in this draft comes from anywhere but a committed file.
+Every number in this report comes from a committed file: `results/offline/` (no model), `results/smoke/`, and the live runs in `results/raw/`, summarised by `assignment2/analyze.py` into `results/summary.csv`, `results/rounds.csv`, `results/noise.csv` and `results/figures/`.
 
 # 1. Problem and approach
 
@@ -21,8 +21,8 @@ A wrong answer caused by reuse counts as a failure. Every design choice below fo
 - **Datasets (8):** `tickets`, `bugs`, `docs`, `citations` (record datasets) and `hosts`, `configs`, `revisions`, `logs` (corpus datasets). `logs` is kept on purpose as the control for content reuse (section 5.2).
 - **Why `code` and `threads` were left out of the live runs.** Both are still supported offline (`policy.py` handles all ten datasets, `content.py` is generic, and both appear in `results/offline/`). `code` behaves like `configs` for content reuse (66.1 % offline saving), so it adds little new. `threads` is a second "content reuse declines" case next to `logs` (0.0 % at the shipped settings); at `max_ratio` 0.9 it folds 206 of 710 files for only 4.5 % saving. Leaving out two datasets also helps keep the runs within the API quota.
 - **Task subset (free-tier quota).** The Gemini free tier allows 500 requests per day per project. We measured 12.46 model requests per task, so the full set of 420 tasks x 4 configurations needs about 17,900 requests, about 36 quota days, against 22 days before the deadline. The live runs are therefore a fixed subset: the **first 15 tasks per dataset (round 1), then the first 30 (round 2)**, the same tasks in every configuration. `assignment2/nightly.py` drives them from a daily routine at 450 requests per night with 7 s between requests, and resumes where it stopped.
-- **Misses are borrowed, not re-run.** When MinHash finds no match, `task` and `both` would run the same code path as `baseline` and `content`. So on a miss, `task` takes `baseline`'s measured run of that task and `both` takes `content`'s (`--miss-from`; the record has a `miss_from` field). This is fair because on a miss the code path is identical, and it means accuracy differences between configurations come only from reuse. Rows with `miss_from` are not fresh agent runs and are counted separately.
-- **Noise floor.** To see how much a metric moves with no change at all, we run `baseline` a second time on round 1 of the four file datasets (60 tasks, `results/raw/repeat/`). Baseline against baseline is the yardstick for the small live differences of `content` and `both`. *Pending: the repeat-baseline run and its per-dataset change in input tokens, requests and wall time.*
+- **Misses are borrowed, not re-run.** When MinHash finds no match, `task` and `both` would run the same code path as `baseline` and `content`. So on a miss, `task` takes `baseline`'s measured run of that task and `both` takes `content`'s (`--miss-from`; the record has a `miss_from` field). This is fair because on a miss the code path is identical, and it means accuracy differences between configurations come only from reuse. Rows with `miss_from` are not fresh agent runs and are counted separately (`borrowed` in `summary.csv`): 134 of 240 `task` rows and 150 of 240 `both` rows. The first night ran before `--miss-from` existed, so 19 `task` rows (round 1 of the record datasets) and 1 `both` row are fresh agent runs; they are kept, and they are the only non-reused `task`/`both` rows whose outcome can differ from the source configuration.
+- **Noise floor.** To see how much a metric moves with no change at all, we run `baseline` a second time on round 1 of the four file datasets (60 tasks, `results/raw/repeat/`). Baseline against baseline is the yardstick for the small live differences of `content` and `both`. On the same 15 tasks, the second baseline moved input tokens by −31.3 % to +29.9 % per dataset, requests by −6.9 % to +2.3 %, and wall time by +17.8 % to +172.6 % (`results/noise.csv`, section 7.3).
 - **Model:** `gemini-3.5-flash-lite` in all four configurations, through the unmodified Spartacus harness pinned to commit `711db625b3513a34c6521010ea64a35635825b5a`.
 - **Harness settings:** `max_turns=40`, `enable_subagents=False`, `persist=False`, with our tools passed as `extra_tools` and metrics collected through `on_event`. `persist=False` keeps `.spartacus/sessions/` out of the workdir, so `list_files` never shows the agent its own session logs.
 - **Prompt:** one constant in every configuration: `Read INSTRUCTIONS.md and complete the task in task.json. Write your answer to answer.json.`
@@ -177,25 +177,91 @@ Sweep (`content_sweep.csv`): `sim_threshold` from 0.3 to 0.7 makes no difference
 
 # 7. Live results (full runs)
 
-*Pending: summary table from `results/summary.csv` (per dataset and config: tasks, accuracy, reuse rate, wrong reuses, mean model requests, tool calls, input tokens, wall time, policy and content overhead, and change vs baseline), a headline paragraph, and the five figures from `assignment2/analyze.py`:*
+The first 30 tasks of each of the 8 datasets, in all four configurations (240 tasks per configuration), plus the 60-task repeat baseline. All results are in `results/raw/`; no row has an error.
 
-1. *`results/figures/efficiency_vs_correctness.png`*
-2. *`results/figures/threshold_impact.png`*
-3. *`results/figures/across_datasets.png`*
-4. *`results/figures/overhead_vs_savings.png`*
-5. *`results/figures/content_savings.png`*
+**Headline.** Task-level reuse cut input tokens by 31.1 %, model requests by 33.3 % and tool calls by 33.1 %, with **0 wrong reuses in 87** and accuracy 90.4 % against 89.2 % for baseline. Combined with content reuse (`both`), tokens fell by 37.8 % with 0 wrong in 89 reuses. Content reuse alone was correct, but its live saving (6.2 % of tool-output characters) is smaller than the run-to-run noise, so its token change (+6.2 %) is not a measurable effect.
+
+## 7.1 Totals per configuration
+
+From `results/rounds.csv`. Round 1 is the first 15 tasks per dataset, round 2 the first 30 (round 2 contains round 1). Each change is against `baseline` on the same tasks.
+
+| Round | Config | Accuracy | Reused (wrong) | Borrowed / fresh | Input tokens | Requests | Tool calls | Wall s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 15 | baseline | 87.5 % | 0 (0) | 0 / 120 | 13.50 M | 1,484 | | 2,540 |
+| 15 | task | 87.5 % | 44 (0) | 57 / 19 | −22.0 % | −31.9 % | −31.5 % | −48.1 % |
+| 15 | content | 93.3 % | 0 (0) | 0 / 120 | +14.6 % | +2.4 % | +2.7 % | +6.6 % |
+| 15 | both | 95.0 % | 46 (0) | 74 / 0 | −30.4 % | −34.2 % | −33.7 % | −29.5 % |
+| 30 | baseline | 89.2 % | 0 (0) | 0 / 240 | 30.22 M | 2,960 | | 6,204 |
+| 30 | task | 90.4 % | 87 (0) | 134 / 19 | −31.1 % | −33.3 % | −33.1 % | −40.4 % |
+| 30 | content | 92.5 % | 0 (0) | 0 / 240 | +6.2 % | +2.4 % | +2.7 % | −8.9 % |
+| 30 | both | 93.8 % | 89 (0) | 150 / 1 | −37.8 % | −33.1 % | −32.7 % | −37.5 % |
+
+Where the accuracy differences come from:
+
+- **task vs baseline (+1.2 points):** on 6 of the 87 reused tasks the baseline agent had failed, and the reused verified answer passed. The 19 fresh `task` runs passed 3 fewer times than baseline's runs of the same tasks; that is run-to-run variation, not reuse.
+- **content vs baseline (+3.3 points)** and **both vs baseline (+4.6 points):** every `content` row is a fresh agent run, and so are the `both` rows borrowed from it. These differences are inside the variation that the 19 fresh `task` rows already show, and they are not claimed as an effect of content reuse. `both` adds 3 tasks over `content` that reuse fixed.
+
+## 7.2 Per dataset
+
+From `results/summary.csv` (accuracy as passed of 30; token change against baseline on the same tasks; characters saved is the share of tool-output characters `content.py` removed).
+
+| Dataset | Base acc. | Base tok/task | Task acc. | Task reused | Task tok % | Content acc. | Content tok % | Chars saved % | Both acc. | Both reused | Both tok % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| tickets | 24 | 79.0k | 24 | 5 | −20.5 | 27 | −17.3 | 5.1 | 27 | 6 | −29.3 |
+| bugs | 23 | 232.4k | 24 | 10 | −38.4 | 26 | +17.6 | 6.3 | 26 | 10 | −27.1 |
+| docs | 25 | 155.1k | 28 | 11 | −27.0 | 27 | −23.2 | 13.1 | 28 | 12 | −53.8 |
+| citations | 23 | 196.6k | 22 | 12 | −25.4 | 25 | +46.5 | 3.0 | 27 | 12 | −39.0 |
+| hosts | 30 | 65.5k | 30 | 15 | −53.0 | 30 | −32.7 | 0.0 | 30 | 15 | −70.5 |
+| configs | 30 | 61.1k | 30 | 14 | −45.0 | 29 | +30.7 | 2.1 | 29 | 14 | −19.8 |
+| revisions | 29 | 140.9k | 29 | 9 | −23.0 | 28 | −11.9 | 9.2 | 28 | 9 | −33.5 |
+| logs | 30 | 76.9k | 30 | 11 | −27.6 | 30 | −0.8 | 1.7 | 30 | 11 | −38.2 |
+
+Every reuse in every dataset was correct (0 wrong in all 16 task/both cells). Task reuse saved tokens on all 8 datasets. The content column moves in both directions (−32.7 % to +46.5 %) while removing only 0–13 % of tool-output characters, which is the signature of noise rather than folding: on hosts it removed nothing at all, yet used 32.7 % fewer tokens.
+
+![Token savings against accuracy change, per dataset and configuration.](../results/figures/efficiency_vs_correctness.png){width=85%}
+
+![Mean input tokens per task, by dataset and configuration.](../results/figures/across_datasets.png){width=85%}
+
+## 7.3 Noise floor
+
+The repeat baseline re-ran `baseline` on the first 15 tasks of the four file datasets. From `results/noise.csv`, each change is against the first baseline on the same 15 tasks:
+
+| Dataset | Baseline again: tokens | requests | wall | Content: tokens | requests | Both: tokens | requests |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| configs | +29.9 % | +2.3 % | +172.6 % | +54.1 % | +8.8 % | −11.9 % | −46.8 % |
+| hosts | +1.6 % | −3.3 % | +72.6 % | −36.0 % | −6.0 % | −64.4 % | −44.7 % |
+| logs | −31.3 % | −6.9 % | +17.8 % | −24.2 % | −2.9 % | −54.2 % | −50.0 % |
+| revisions | −14.7 % | +0.5 % | +18.2 % | −15.7 % | +4.4 % | −31.4 % | −12.1 % |
+
+With nothing changed, input tokens moved by up to 31 % and wall time by up to 173 % (provider latency). Request counts are much steadier (within 7 %). Content's request changes (−6.0 % to +8.8 %) sit at the edge of that band, and its token changes are of the same size as the noise. `both` cuts requests by 12–50 % because whole tasks are skipped, well outside the noise. Wall-time changes are only meaningful for skipped tasks: a reused task took 2 ms on average.
+
+![Run-to-run noise (baseline against itself) next to the content and both changes on the same tasks.](../results/figures/noise_floor.png){width=85%}
+
+## 7.4 Content folding live, and overhead
+
+![Tool-output characters saved: offline simulation against the live runs.](../results/figures/content_savings.png){width=85%}
+
+Live, `content.py` made 105 folds over 240 tasks: 93 on revisions (16 tasks), 10 on configs, 1 on docs and 1 on logs, and none on hosts. On the record datasets the 3–13 % saving comes from exact repeats (the agent re-reading an output it has already seen, which becomes one `[reuse] … identical` line). Offline the same code saves 49.9–58.3 % on the file datasets because the simulation reads every scenario file; a live agent reads only the few files a task needs (about 10 tool calls per task), in a fresh conversation per task.
+
+![MinHash overhead (policy and content seconds) against wall seconds saved.](../results/figures/overhead_vs_savings.png){width=85%}
+
+**Overhead.** The task lookup took 2.0 ms per task on average (at most 15 ms), 0.49 s over all 240 tasks. Content processing took 0.081 s per task, 0.34 % of the content runs' wall time. A reuse avoids on average 11.5 model requests and 122k input tokens (baseline's run of the same task), so lookup overhead is negligible next to one avoided request.
+
+The offline threshold sweep (section 5.1) is plotted in `results/figures/threshold_impact.png`.
+
+![Threshold sweep (offline): reused and wrong reuses per variant.](../results/figures/threshold_impact.png){width=100%}
 
 # 8. The six questions
 
-**Q1. When is task reuse beneficial?** When the dataset's validation rule can be written from structured fields, so a match can be checked rather than guessed. Offline, the key-sufficient datasets reuse 27.5–34.3 % with 0 wrong; tickets, where the cue is in free text, reuses 18.6 %. A reuse removes the agent run entirely (hosts `T-25de18` used 0 requests in task/both). *Pending: live reuse rate and requests/tokens/time saved per reused task.*
+**Q1. When is task reuse beneficial?** When the dataset's validation rule can be written from structured fields, so a match can be checked rather than guessed. Offline, the key-sufficient datasets reuse 27.5–34.3 % with 0 wrong; tickets, where the cue is in free text, reuses 18.6 %. A reuse removes the agent run entirely (hosts `T-25de18` used 0 requests in task/both). Live, task reuse answered 87 of 240 tasks (36.3 %), more than offline because verified incoming answers are indexed too; each reuse avoided about 11.5 requests and 122k input tokens and took 2 ms. It paid off most where duplicates are frequent and keys are exact: hosts 15 of 30 reused, −53.0 % tokens; configs 14, −45.0 %. Tickets, whose cue is in free text, reused 5 and saved 20.5 %.
 
-**Q2. Is high similarity sufficient?** No. See INC-9175 in section 5.1 (Jaccard 0.899, resolved vs open), which the status-class key rejects. Similarity-only still makes 3 wrong docs reuses and 5 wrong citations reuses at 0.9. *Pending: live wrong-reuse count per dataset.*
+**Q2. Is high similarity sufficient?** No. See INC-9175 in section 5.1 (Jaccard 0.899, resolved vs open), which the status-class key rejects. Similarity-only still makes 3 wrong docs reuses and 5 wrong citations reuses at 0.9. Live, the validator held: 0 wrong reuses in 87 (`task`) and 89 (`both`) on all 8 datasets. 80 of the 87 reuses were at similarity 1.0 on the key rendering; the rest are tickets and bugs matches on raw text between 0.33 and 0.89, each past the dataset's key check and calibrated threshold.
 
 **Q3. How does the threshold matter?** Lower thresholds find more duplicates but let hard negatives through. Tickets with the validator reuses 20 with 7 wrong at 0.50, and 13 with 0 wrong at 0.55. No single threshold works everywhere: tickets about 0.6, bugs about 0.3, and key-sufficient datasets 1.0 on the key rendering.
 
-**Q4. When is content reuse effective?** On hosts (56.1 %), configs (58.3 %) and revisions (49.9 %), whose files are near-copies line by line. On logs it saves 0.0 %: masked text matches, but every exact line differs, so the savings rule sends the originals. Live savings are expected to be lower than the offline 49.9–58.3 %. The offline simulation reads every scenario file in order, while the live agent makes about 10 tool calls per task and opens only some files, and each task starts a fresh conversation, so nothing can be folded across tasks. *Pending: live content saving and token change vs baseline.*
+**Q4. When is content reuse effective?** On hosts (56.1 %), configs (58.3 %) and revisions (49.9 %), whose files are near-copies line by line. On logs it saves 0.0 %: masked text matches, but every exact line differs, so the savings rule sends the originals. Live savings are expected to be lower than the offline 49.9–58.3 %. The offline simulation reads every scenario file in order, while the live agent makes about 10 tool calls per task and opens only some files, and each task starts a fresh conversation, so nothing can be folded across tasks. Live, that is what happened: 105 folds, 93 of them on revisions, where tasks compare versions of one document and saving was 9.2 %; configs 2.1 %; hosts 0.0 % (no output the agent read passed the similarity and savings checks against an earlier one in the same task); logs 1.7 %. Overall 6.2 % of tool-output characters. The token change against baseline (+6.2 %) is inside the run-to-run noise (section 7.3), so live content reuse had no measurable effect on tokens. It is effective when one trajectory reads several near-copies, as offline and on revisions; it gives nothing when a trajectory holds no near-copies, as on hosts live, or when files differ on every line (logs).
 
-**Q5. Which optimization is more valuable?** *Pending live results: compare task, content and both on accuracy, token saving, tool calls and wall time.*
+**Q5. Which optimization is more valuable?** Task-level reuse, clearly, on this workload. It cut tokens by 31.1 %, requests by 33.3 %, tool calls by 33.1 % and wall time by 40.4 %, with 0 wrong reuses and +1.2 accuracy points. Content reuse saved 6.2 % of tool-output characters and changed tokens (+6.2 %), requests (+2.4 %) and tool calls (+2.7 %) by amounts inside the noise; it did not hurt accuracy. `both` is the best configuration (−37.8 % tokens) because the layers are complementary: content works inside the runs that task reuse cannot skip. Prefer task reuse when the stream repeats requests and a validation key can be written; prefer content reuse when tasks are new but each one reads many near-duplicate long outputs within one conversation, for example comparing many revisions or environment configs.
 
 **Q6. Limitations and one improvement.** See section 9. Thresholds and validation rules were tuned offline on the provided tasks, so the held-out tasks are the real test of how well they generalise.
 
@@ -204,9 +270,10 @@ Sweep (`content_sweep.csv`): `sim_threshold` from 0.3 to 0.7 makes no difference
 - **Lexical similarity does not equal task equivalence.** Paraphrased duplicates sit at 0.10–0.39 and hard negatives at 0.41–0.95 (manifests). Hand-written validators fix this but must be written for each dataset. Unknown datasets fall back to a generic rule (threshold 0.9).
 - **Tickets paraphrases are not reused.** The cue is in free text, so we keep 0.611 on raw text and accept lower recall.
 - **Offline reuse is a lower bound.** Duplicates of earlier incoming tasks are only found live.
-- **Content savings are per output, not per context,** and depend on the agent re-reading similar files. The smoke run made 0 folds.
-- **Not bit-reproducible** (temperature 0.4). With three tasks per stream, input tokens varied about 3x between configurations with no reuse.
-- **Overhead** is 2.5–6.3 ms per output offline. It only matters when nothing is reused, as on logs. *Pending: measured overhead vs savings.*
+- **Content savings are per output, not per context,** and depend on the agent reading similar files in one conversation. Live they were 6.2 % of tool-output characters against 49.9–58.3 % offline, with 0 folds on hosts.
+- **Not bit-reproducible** (temperature 0.4). Re-running baseline on the same 15 tasks moved input tokens by up to 31 % and wall time by up to 173 %, so small differences between configurations, including the accuracy differences of content and both, are not attributable to MinHash.
+- **Subset.** The live results cover the first 30 of 40–70 tasks per dataset (240 of 420), for quota reasons (section 2), and 284 of the 480 task/both rows are borrowed rather than fresh runs.
+- **Overhead** is 2.5–6.3 ms per output offline; live, 2.0 ms per task lookup and 0.081 s of content processing per task (0.34 % of wall time). It is pure cost when nothing is folded, as on hosts and logs, but small next to one model request.
 - **Improvement:** learn the validator. Extract key fields with a cheap structured-extraction pass and calibrate the per-dataset threshold automatically from history twins with the same guard. This extends safe reuse to new datasets and free-text cues.
 
 # 10. Reproducing
@@ -230,7 +297,7 @@ All commands run from the repository root.
    `uv run python -u -m assignment2.run_experiments --config baseline --datasets hosts,configs,revisions,logs --limit 15 --out results/raw/repeat --runs runs/repeat`
 7. Under the free-tier quota, `uv run python -u -m assignment2.nightly --max-requests 450 --request-interval 7` runs all the stages above (rounds of 15 and 30 tasks, borrowed misses, repeat baseline) and stops each day before 450 requests (exit 76). `scripts/nightly.sh` wraps it and commits `results/raw`. Re-run it the next quota day.
 8. Resume: re-run the same command. Finished tasks are skipped; error and truncated lines rerun. Exit code 75 means the quota is exhausted and the runner prints the resume command. Do not delete `runs/` mid-run: the task index is rebuilt from it.
-9. Analysis: `uv run python -m assignment2.analyze` writes `results/summary.csv` and `results/figures/`. It reads only the first 30 tasks per dataset (`--limit 30`, the default), so the reported tables come out the same after a full run; `--limit 0` analyzes every task.
+9. Analysis: `uv run python -m assignment2.analyze` writes `results/summary.csv`, `results/rounds.csv`, `results/noise.csv` and `results/figures/`. It reads only the first 30 tasks per dataset (`--limit 30`, the default), so the reported tables come out the same after a full run; `--limit 0` analyzes every task.
 10. This PDF: `pandoc report/REPORT.md -o report/REPORT.pdf --pdf-engine=xelatex --resource-path=report`
 
-*Pending: confirm that the commands in steps 5–6 and 9 match the runs and analysis actually finished (the nightly routine has not finished).*
+Steps 5–7 are the commands `assignment2/nightly.py` ran (its log is `results/raw/nightly.log`); step 9 produced every table and figure in sections 7 and 8.
